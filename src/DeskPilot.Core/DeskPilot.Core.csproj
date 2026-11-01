@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DeskPilot.Core</AssemblyName>
+    <RootNamespace>DeskPilot.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

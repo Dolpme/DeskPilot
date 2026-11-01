@@ -1,0 +1,37 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CanvasBrush">#F02B211F</SolidColorBrush><SolidColorBrush x:Key="PanelBrush">#99392D29</SolidColorBrush>
+          <SolidColorBrush x:Key="RaisedBrush">#B34C3A33</SolidColorBrush><SolidColorBrush x:Key="StrokeBrush">#336F5B51</SolidColorBrush>
+          <SolidColorBrush x:Key="TextBrush">#F6EEE8</SolidColorBrush><SolidColorBrush x:Key="MutedBrush">#C8B6AB</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentBrush">#E5A07B</SolidColorBrush><SolidColorBrush x:Key="AccentTextBrush">#2B211F</SolidColorBrush>
+          <SolidColorBrush x:Key="InputBrush">#77302723</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CanvasBrush">#F2F3ECE4</SolidColorBrush><SolidColorBrush x:Key="PanelBrush">#BFFAF5EF</SolidColorBrush>
+          <SolidColorBrush x:Key="RaisedBrush">#E5E6D9CA</SolidColorBrush><SolidColorBrush x:Key="StrokeBrush">#44776758</SolidColorBrush>
+          <SolidColorBrush x:Key="TextBrush">#352A25</SolidColorBrush><SolidColorBrush x:Key="MutedBrush">#6C594C</SolidColorBrush>
+          <SolidColorBrush x:Key="AccentBrush">#945332</SolidColorBrush><SolidColorBrush x:Key="AccentTextBrush">#FFF7EF</SolidColorBrush>
+          <SolidColorBrush x:Key="InputBrush">#CCF9F4EC</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+  <Style Selector="Window"><Setter Property="FontFamily" Value="Segoe UI Variable Text, Microsoft YaHei UI" /><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /><Setter Property="Background" Value="{DynamicResource CanvasBrush}" /></Style>
+  <Style Selector="TextBlock"><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /></Style>
+  <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{DynamicResource MutedBrush}" /><Setter Property="FontSize" Value="11" /></Style>
+  <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="17" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.panel"><Setter Property="Background" Value="{DynamicResource PanelBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="18" /><Setter Property="Padding" Value="16" /></Style>
+  <Style Selector="Border.row"><Setter Property="Background" Value="{DynamicResource InputBrush}" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="10,8" /><Setter Property="Margin" Value="0,0,0,6" /></Style>
+  <Style Selector="Button"><Setter Property="CornerRadius" Value="9" /><Setter Property="Padding" Value="11,7" /><Setter Property="Background" Value="{DynamicResource RaisedBrush}" /><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /><Setter Property="MinHeight" Value="32" /></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="{DynamicResource AccentBrush}" /><Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Button.ghost"><Setter Property="Background" Value="Transparent" /></Style>
+  <Style Selector="Button.file"><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="{DynamicResource InputBrush}" /><Setter Property="Padding" Value="12" /></Style>
+  <Style Selector="Button:selected"><Setter Property="Background" Value="{DynamicResource RaisedBrush}" /></Style>
+  <Style Selector="TextBox"><Setter Property="CornerRadius" Value="9" /><Setter Property="Background" Value="{DynamicResource InputBrush}" /><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource StrokeBrush}" /><Setter Property="Padding" Value="10,8" /></Style>
+  <Style Selector="ComboBox"><Setter Property="CornerRadius" Value="9" /><Setter Property="Background" Value="{DynamicResource InputBrush}" /><Setter Property="MinHeight" Value="32" /></Style>
+  <Style Selector="CheckBox"><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /></Style>
+  <Style Selector="ToolTip"><Setter Property="MaxWidth" Value="440" /></Style>
+</Styles>

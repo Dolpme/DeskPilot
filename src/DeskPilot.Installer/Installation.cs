@@ -1,0 +1,159 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+namespace DeskPilot.Installer;
+
+public sealed class Installation
+{
+    private const string ReceiptName = "deskpilot-install.json";
+    private const string ProductId = "DeskPilot.per-user.v1";
+    private sealed record Receipt(string Product, string Version, string[] Files);
+    public static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "DeskPilot");
+    public static string ResolveEntry(string directory, string relative)
+    {
+        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (Path.IsPathRooted(relative) || relative.Contains(':'))
+            throw new InvalidDataException("Archive contains an absolute path.");
+        var path = Path.GetFullPath(Path.Combine(root, relative));
+        if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Archive escapes installation directory.");
+        return path;
+    }
+    private static void CheckDirectory(string directory)
+    {
+        var full = Path.GetFullPath(directory);
+        if (string.Equals(Path.GetPathRoot(full)?.TrimEnd('\\'), full.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Cannot install at a drive root.");
+        for (var current = new DirectoryInfo(full); current is not null; current = current.Parent)
+            if (current.Exists && current.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Installation path cannot contain links or junctions.");
+    }
+    public void Install(Stream payload, string directory, string installerPath)
+    {
+        directory = Path.GetFullPath(directory);
+        CheckDirectory(directory);
+        var prior = ReadReceipt(directory);
+        if (Directory.Exists(directory) && prior is null && Directory.EnumerateFileSystemEntries(directory).Any())
+            throw new IOException("Choose an empty directory or an existing DeskPilot installation.");
+        Directory.CreateDirectory(directory);
+        var staging = Path.Combine(directory, ".install-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        var files = new List<string>();
+        using (var archive = new ZipArchive(payload, ZipArchiveMode.Read, true))
+            foreach (var entry in archive.Entries)
+            {
+                if (entry.FullName.EndsWith('/'))
+                    continue;
+                var path = ResolveEntry(staging, entry.FullName);
+                if (files.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Duplicate archive entry.");
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                entry.ExtractToFile(path);
+                files.Add(entry.FullName);
+            }
+        if (!File.Exists(Path.Combine(staging, "DeskPilot.exe")))
+            throw new InvalidDataException("Payload has no DeskPilot executable.");
+        File.Copy(installerPath, Path.Combine(staging, "DeskPilot.Uninstall.exe"));
+        files.Add("DeskPilot.Uninstall.exe");
+        // Only installation-owned files can be replaced; never overwrite an unrelated file.
+        foreach (var file in files)
+        {
+            var destination = ResolveEntry(directory, file);
+            CheckDirectory(Path.GetDirectoryName(destination)!);
+            if (File.Exists(destination) && File.GetAttributes(destination).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Installed files cannot be links.");
+            if (File.Exists(destination) && prior?.Files.Contains(file, StringComparer.OrdinalIgnoreCase) != true)
+                throw new IOException("An unrelated file blocks installation: " + file);
+        }
+        // Preflight exclusive access before replacing any file (running instances block upgrades).
+        foreach (var file in prior?.Files ?? [])
+        {
+            var path = ResolveEntry(directory, file);
+            if (File.Exists(path))
+            {
+                using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+        }
+        var rollback = Path.Combine(directory, ".rollback-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(rollback);
+        var moved = new List<string>();
+        var installed = new List<string>();
+        try
+        {
+            foreach (var file in prior?.Files ?? [])
+            {
+                var path = ResolveEntry(directory, file);
+                if (!File.Exists(path))
+                    continue;
+                var saved = ResolveEntry(rollback, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
+                File.Move(path, saved);
+                moved.Add(file);
+            }
+            foreach (var file in files)
+            {
+                var target = ResolveEntry(directory, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Move(ResolveEntry(staging, file), target);
+                installed.Add(file);
+            }
+            File.WriteAllText(Path.Combine(directory, ReceiptName), JsonSerializer.Serialize(new Receipt(ProductId, "1.0.0", files.ToArray())));
+        }
+        catch
+        {
+            foreach (var file in installed)
+                File.Delete(ResolveEntry(directory, file));
+            foreach (var file in moved)
+                File.Move(ResolveEntry(rollback, file), ResolveEntry(directory, file));
+            throw;
+        }
+        // Staging and rollback contain only files created by this installation operation.
+        Directory.Delete(staging, true);
+        Directory.Delete(rollback, true);
+    }
+    public void Uninstall(string directory)
+    {
+        directory = Path.GetFullPath(directory);
+        CheckDirectory(directory);
+        var receipt = ReadReceipt(directory) ?? throw new IOException("No valid DeskPilot installation receipt.");
+        // Validate the complete list before removing anything.
+        foreach (var file in receipt.Files)
+        {
+            var path = ResolveEntry(directory, file);
+            CheckDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path))
+            {
+                if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("Installed files cannot be links.");
+                using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+        }
+        foreach (var file in receipt.Files)
+        {
+            var path = ResolveEntry(directory, file);
+            // Reject links in the installed tree before touching files.
+            CheckDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        File.Delete(Path.Combine(directory, ReceiptName));
+        var ownedDirectories = receipt.Files.Select(f => Path.GetDirectoryName(ResolveEntry(directory, f))!).Where(p => !string.Equals(p, directory, StringComparison.OrdinalIgnoreCase)).Distinct().OrderByDescending(p => p.Length);
+        foreach (var sub in ownedDirectories)
+            if (Directory.Exists(sub) && !Directory.EnumerateFileSystemEntries(sub).Any())
+                Directory.Delete(sub);
+        if (!Directory.EnumerateFileSystemEntries(directory).Any())
+            Directory.Delete(directory);
+    }
+    private static Receipt? ReadReceipt(string directory)
+    {
+        var path = Path.Combine(directory, ReceiptName);
+        if (!File.Exists(path))
+            return null;
+        var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllText(path));
+        if (receipt?.Product != ProductId || receipt.Files is null)
+            throw new InvalidDataException("Invalid installation receipt.");
+        foreach (var file in receipt.Files)
+            ResolveEntry(directory, file);
+        return receipt;
+    }
+}

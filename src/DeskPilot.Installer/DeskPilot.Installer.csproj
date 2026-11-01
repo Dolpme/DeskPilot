@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><OutputType>WinExe</OutputType><AssemblyName>DeskPilot-Setup</AssemblyName><Version>1.0.0</Version></PropertyGroup>
+  <ItemGroup Condition="Exists('../../artifacts/staging/payload.zip')"><EmbeddedResource Include="../../artifacts/staging/payload.zip" LogicalName="DeskPilot.Payload.zip" /></ItemGroup>
+</Project>

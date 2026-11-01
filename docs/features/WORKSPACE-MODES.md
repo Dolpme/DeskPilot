@@ -15,3 +15,5 @@ Independent windows/panels for file zones, Todo, Calendar, Notes, and AppDock. E
 ## Switching modes
 
 Switching mode changes presentation only. It must not clone data, rewrite file paths, reset task state, or create a second copy of widgets' underlying content.
+
+Presentation reconciliation waits for pending editor content to persist before hiding or destroying a component. Geometry is flushed separately to preserve newly requested placements. Unified file zones respect each associated widget's visibility. Native display and Explorer events recover visible placement and layering.

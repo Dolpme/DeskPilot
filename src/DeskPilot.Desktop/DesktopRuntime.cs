@@ -11,6 +11,7 @@ using DeskPilot.Infrastructure.Persistence;
 using DeskPilot.Windows;
 using Avalonia.VisualTree;
 using DeskPilot.Desktop.Widgets;
+using DeskPilot.Infrastructure.Diagnostics;
 
 namespace DeskPilot.Desktop;
 
@@ -22,6 +23,7 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
     private UiContext? _context;
     private WorkspacePresenter? _presenter;
     private WindowsHost? _host;
+    private readonly RotatingFileLog _log = new(Path.Combine(directory, "runtime.log"));
     private bool _ticking, _quitting;
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue;
     private DateTimeOffset _lastReminder = DateTimeOffset.MinValue;
@@ -43,6 +45,7 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
             if (!_host.RegisterHotkey(_service.State.Document.Hotkey))
                 Log(_host.HotkeyError!);
             _host.ExplorerRecovered += (_, _) => Log("Explorer taskbar recreated; tray and component placement restored.");
+            _host.LayerInvalidated += (_, _) => Dispatcher.UIThread.Post(() => _presenter?.MaintainDesktopLayer());
             lifetime.ShutdownRequested += (_, e) => { if (!_quitting) { e.Cancel = true; _ = QuitAsync(); } };
             lifetime.Exit += (_, _) => Dispose();
             if (!background)
@@ -68,7 +71,6 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
             }
             if (instance.HasActivationRequest())
                 _presenter?.ShowWorkspace();
-            _presenter?.MaintainDesktopLayer();
             var now = DateTimeOffset.UtcNow;
             if (now - _lastReminder > TimeSpan.FromSeconds(5))
             {
@@ -156,13 +158,5 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
         _service?.Dispose();
         _service = null;
     }
-    private void Log(string message)
-    {
-        try
-        {
-            File.AppendAllText(Path.Combine(directory, "runtime.log"), DateTimeOffset.Now.ToString("O") + " " + message + Environment.NewLine);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
+    private void Log(string message) => _log.Write(message);
 }

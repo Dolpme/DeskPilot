@@ -53,6 +53,10 @@ Install using `DeskPilot-Setup.exe`, or run the published `DeskPilot.exe`. Publi
 
 See [architecture](docs/ARCHITECTURE.md), [data model](docs/DATA-MODEL.md), [design system](docs/UI-DESIGN-SYSTEM.md), and [framework ADR](docs/adr/ADR-0004-ui-framework.md).
 
+## Reliability and layout
+
+Pending note edits are persisted before an editor is hidden or replaced. Rule changes invalidate calculated memberships while preserving manual assignments. Unified file views respect each zone's component visibility. Select a zone and the custom sort option, then drag one tile before another to save its order. Window recovery uses display/Explorer events; desktop layering responds to native window events. Runtime diagnostics rotate at 1MiB with three retained histories. See [lifecycle ADR](docs/adr/ADR-0008-lifecycle-and-derived-state.md).
+
 ## Boundaries
 
 Desktop layering uses public Win32 z-order APIs; it does not embed widgets between wallpaper and desktop icons. Reminders require a running application and are subject to Windows policy. Recurrence retains its anchor UTC offset; daylight-saving wall-clock transitions remain a limitation. Physical multi-monitor and mixed-DPI behavior requires hardware verification beyond geometry tests. Installer binaries are unsigned. Self-uninstall may leave a temporary bootstrap copy.

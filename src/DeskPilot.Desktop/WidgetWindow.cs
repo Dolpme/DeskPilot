@@ -119,9 +119,13 @@ public sealed class WidgetWindow : Window
     }
     public async Task FlushAsync()
     {
+        await FlushContentAsync();
+        await SaveGeometry();
+    }
+    public async Task FlushContentAsync()
+    {
         if (_widget is IFlushable flushable)
             await flushable.FlushAsync();
-        await SaveGeometry();
     }
     private async Task SaveGeometry()
     {
@@ -129,7 +133,13 @@ public sealed class WidgetWindow : Window
         if (_applying || !IsVisible)
             return;
         var captured = Capture();
-        if (captured == _state)
+        var latest = _context.Service.State.Document.Profiles.FirstOrDefault(p => p.Id == _profileId)?.Widgets.FirstOrDefault(w => w.Id == _state.Id);
+        if (latest is null)
+            return;
+        if (!latest.IsVisible || latest.X != _state.X || latest.Y != _state.Y || latest.Width != _state.Width || latest.Height != _state.Height || latest.DisplayId != _state.DisplayId)
+            return;
+        captured = latest with { X = captured.X, Y = captured.Y, Width = captured.Width, Height = captured.Height, DisplayId = captured.DisplayId };
+        if (captured == latest)
             return;
         _state = captured;
         await _context.Service.SaveWidgetAsync(_profileId, captured);

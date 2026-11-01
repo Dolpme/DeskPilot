@@ -47,12 +47,14 @@ internal static class Program
                 installation.Uninstall(directory);
                 if (shell)
                 {
-                    Registry.CurrentUser.DeleteSubKeyTree(RegistryPath, false);
-                    var link = ShortcutPath();
-                    if (File.Exists(link))
-                        File.Delete(link);
+                    bool owned;
+                    using (var registration = Registry.CurrentUser.OpenSubKey(RegistryPath))
+                        owned = string.Equals(registration?.GetValue("InstallLocation") as string, Path.GetFullPath(directory), StringComparison.OrdinalIgnoreCase);
+                    if (owned)
+                        Registry.CurrentUser.DeleteSubKeyTree(RegistryPath, false);
+                    Installation.RemoveShortcutIfOwned(ShortcutPath(), Path.Combine(directory, "DeskPilot.exe"));
                     using var startup = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
-                    if (startup?.GetValue("DeskPilot") is string command && command.Contains(Path.Combine(directory, "DeskPilot.exe"), StringComparison.OrdinalIgnoreCase))
+                    if (startup?.GetValue("DeskPilot") is string command && string.Equals(command, "\"" + Path.Combine(directory, "DeskPilot.exe") + "\" --background", StringComparison.OrdinalIgnoreCase))
                         startup.DeleteValue("DeskPilot", false);
                 }
             }

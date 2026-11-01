@@ -24,7 +24,7 @@ public sealed class FileWidget : UserControl
     private readonly TextBox _search = Ui.Named(Ui.Input("搜索文件名称、路径或标签"), "FileSearch");
     private readonly ComboBox _type = new() { ItemsSource = new[] { "全部类型", "文件夹", "文档", "图像", "压缩包", "快捷方式" }, SelectedIndex = 0, MinWidth = 100 };
     private readonly ComboBox _tag = new() { MinWidth = 90 };
-    private readonly ComboBox _sort = new() { ItemsSource = new[] { "名称", "最新修改", "类型" }, SelectedIndex = 0, MinWidth = 90 };
+    private readonly ComboBox _sort = new() { ItemsSource = new[] { "名称", "最新修改", "类型", "自定义顺序" }, SelectedIndex = 0, MinWidth = 90 };
     private readonly WrapPanel _zones = new();
     private readonly WrapPanel _tiles = new() { Orientation = Orientation.Horizontal };
     private readonly TextBlock _status = Ui.Text("原始路径保持不变", "muted");
@@ -64,6 +64,7 @@ public sealed class FileWidget : UserControl
             {
                 1 => "modified",
                 2 => "type",
+                3 => "custom",
                 _ => "name"
             };
             if (options.Sort != sort)
@@ -99,6 +100,13 @@ public sealed class FileWidget : UserControl
     private void Render()
     {
         var s = _context.Service.State;
+        bool Visible(Guid id) => s.Zones.Any(z => z.Id == id && z.IsVisible) && s.ActiveProfile.Widgets.Any(w => w.ZoneId == id && w.IsVisible);
+        if (!_fixedZone.HasValue && _zone is Guid selected && !Visible(selected))
+        {
+            _zone = null;
+            _browseFiles = null;
+            _browsePath = null;
+        }
         _zones.Children.Clear();
         if (_zone is Guid sortZone)
         {
@@ -107,6 +115,7 @@ public sealed class FileWidget : UserControl
             {
                 "modified" => 1,
                 "type" => 2,
+                "custom" => 3,
                 _ => 0
             };
             _applyingSort = false;
@@ -118,7 +127,7 @@ public sealed class FileWidget : UserControl
             foreach (var id in s.ActiveProfile.ZoneIds)
             {
                 var zone = s.Zones.FirstOrDefault(z => z.Id == id);
-                if (zone is null || !zone.IsVisible)
+                if (zone is null || !Visible(id))
                     continue;
                 _zones.Children.Add(ZoneButton(zone.Name, zone.Id));
             }
@@ -167,6 +176,7 @@ public sealed class FileWidget : UserControl
         var state = _context.Service.State;
         var members = state.Memberships.Where(m => state.ActiveProfile.ZoneIds.Contains(m.ZoneId)).ToDictionary(m => m.FilePath, m => m.ZoneId);
         var files = (_browseFiles ?? _context.Files.Files).Select(f => members.TryGetValue(f.Entry.Path, out var zid) ? f with { ZoneId = zid } : f);
+        files = files.Where(f => f.ZoneId is not Guid id || (state.Zones.Any(z => z.Id == id && z.IsVisible) && state.ActiveProfile.Widgets.Any(w => w.ZoneId == id && w.IsVisible)));
         if (_browseFiles is null)
         {
             if (_zone.HasValue)
@@ -182,6 +192,7 @@ public sealed class FileWidget : UserControl
         {
             1 => files.OrderByDescending(f => f.Entry.LastModifiedAt),
             2 => files.OrderBy(f => Path.GetExtension(f.Entry.Name)).ThenBy(f => f.Entry.Name),
+            3 => files.OrderBy(f => state.Memberships.FirstOrDefault(m => m.FilePath == f.Entry.Path)?.X ?? double.MaxValue).ThenBy(f => f.Entry.Name),
             _ => files.OrderBy(f => f.Entry.Kind != FileSystemEntryKind.Directory).ThenBy(f => f.Entry.Name, StringComparer.CurrentCultureIgnoreCase)
         };
         var filtered = files.ToArray();
@@ -213,6 +224,25 @@ public sealed class FileWidget : UserControl
             ToolTip.SetTip(button, file.Entry.Path.Value + (file.IsAvailable ? "" : "\n原始路径当前不可用，映射仍保留"));
             button.DoubleTapped += async (_, e) => { e.Handled = true; await _context.Run(() => Open(file)); };
             DragSupport.Enable(button, () => "deskpilot:file:" + file.Entry.Path.Value);
+            if (_zone is Guid orderZone && _browseFiles is null)
+            {
+                DragDrop.SetAllowDrop(button, true);
+                button.AddHandler(DragDrop.DragOverEvent, (_, e) => { if(e.DataTransfer.TryGetText()?.StartsWith("deskpilot:file:", StringComparison.Ordinal) == true) { e.DragEffects = DragDropEffects.Link; e.Handled = true; } });
+                button.AddHandler(DragDrop.DropEvent, async (_, e) =>
+                {
+                    if(e.DataTransfer.TryGetText() is not string text || !text.StartsWith("deskpilot:file:", StringComparison.Ordinal)) return;
+                    e.Handled = true;
+                    await _context.Run(async () =>
+                    {
+                        var moved = NormalizedPath.From(text[15..]);
+                        if (moved == file.Entry.Path) return;
+                        var order = filtered.Select(f => f.Entry.Path).Where(p => p != moved).ToList();
+                        order.Insert(Math.Max(0, order.IndexOf(file.Entry.Path)), moved);
+                        await _context.Service.ArrangeFilesAsync(orderZone, order.Select(p => p.Value));
+                        await _context.Files.RefreshAsync();
+                    });
+                });
+            }
             button.ContextMenu = BuildFileMenu(file);
             _tiles.Children.Add(button);
         }

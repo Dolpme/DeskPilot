@@ -11,7 +11,10 @@ public sealed class WindowsHost : NativeWindow, IDisposable
     private readonly uint _taskbarCreated;
     private readonly Action _show;
     private readonly Action _displayChanged;
+    private readonly WinEventCallback _windowEvent;
+    private readonly nint _eventHook;
     public event EventHandler? ExplorerRecovered;
+    public event EventHandler? LayerInvalidated;
     public string? HotkeyError
     {
         get; private set;
@@ -30,6 +33,12 @@ public sealed class WindowsHost : NativeWindow, IDisposable
         _tray = new NotifyIcon { Text = "DeskPilot · 本地桌面工作台", Icon = CreateIcon(), ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => show();
         _tray.BalloonTipClicked += (_, _) => show();
+        _windowEvent = (_, eventId, _, _, _, _, _) =>
+        {
+            if (eventId is 3 or 0x0017 or 0x0020) // foreground, minimize-end, desktop switch
+                LayerInvalidated?.Invoke(this, EventArgs.Empty);
+        };
+        _eventHook = SetWinEventHook(3, 0x0020, 0, _windowEvent, 0, 0, 0);
     }
     public bool RegisterHotkey(string value)
     {
@@ -104,6 +113,8 @@ public sealed class WindowsHost : NativeWindow, IDisposable
     }
     public void Dispose()
     {
+        if (_eventHook != 0)
+            UnhookWinEvent(_eventHook);
         UnregisterHotKey(Handle, 1);
         _tray.Visible = false;
         _tray.Icon?.Dispose();
@@ -116,4 +127,7 @@ public sealed class WindowsHost : NativeWindow, IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyIcon(nint icon);
+    private delegate void WinEventCallback(nint hook, uint eventId, nint window, int objectId, int childId, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint minimum, uint maximum, nint module, WinEventCallback callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool UnhookWinEvent(nint hook);
 }

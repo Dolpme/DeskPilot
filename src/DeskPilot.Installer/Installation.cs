@@ -38,78 +38,102 @@ public sealed class Installation
         Directory.CreateDirectory(directory);
         var staging = Path.Combine(directory, ".install-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
-        var files = new List<string>();
-        using (var archive = new ZipArchive(payload, ZipArchiveMode.Read, true))
-            foreach (var entry in archive.Entries)
-            {
-                if (entry.FullName.EndsWith('/'))
-                    continue;
-                var path = ResolveEntry(staging, entry.FullName);
-                if (files.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Duplicate archive entry.");
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                entry.ExtractToFile(path);
-                files.Add(entry.FullName);
-            }
-        if (!File.Exists(Path.Combine(staging, "DeskPilot.exe")))
-            throw new InvalidDataException("Payload has no DeskPilot executable.");
-        File.Copy(installerPath, Path.Combine(staging, "DeskPilot.Uninstall.exe"));
-        files.Add("DeskPilot.Uninstall.exe");
-        // Only installation-owned files can be replaced; never overwrite an unrelated file.
-        foreach (var file in files)
-        {
-            var destination = ResolveEntry(directory, file);
-            CheckDirectory(Path.GetDirectoryName(destination)!);
-            if (File.Exists(destination) && File.GetAttributes(destination).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("Installed files cannot be links.");
-            if (File.Exists(destination) && prior?.Files.Contains(file, StringComparer.OrdinalIgnoreCase) != true)
-                throw new IOException("An unrelated file blocks installation: " + file);
-        }
-        // Preflight exclusive access before replacing any file (running instances block upgrades).
-        foreach (var file in prior?.Files ?? [])
-        {
-            var path = ResolveEntry(directory, file);
-            if (File.Exists(path))
-            {
-                using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            }
-        }
         var rollback = Path.Combine(directory, ".rollback-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(rollback);
-        var moved = new List<string>();
-        var installed = new List<string>();
+        var rollbackComplete = true;
         try
         {
+            var files = new List<string>();
+            using (var archive = new ZipArchive(payload, ZipArchiveMode.Read, true))
+                foreach (var entry in archive.Entries)
+                {
+                    if (entry.FullName.EndsWith('/'))
+                        continue;
+                    var path = ResolveEntry(staging, entry.FullName);
+                    if (files.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Duplicate archive entry.");
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    entry.ExtractToFile(path);
+                    files.Add(entry.FullName);
+                }
+            if (!File.Exists(Path.Combine(staging, "DeskPilot.exe")))
+                throw new InvalidDataException("Payload has no DeskPilot executable.");
+            File.Copy(installerPath, Path.Combine(staging, "DeskPilot.Uninstall.exe"));
+            files.Add("DeskPilot.Uninstall.exe");
+            // Only installation-owned files can be replaced; never overwrite an unrelated file.
+            foreach (var file in files)
+            {
+                var destination = ResolveEntry(directory, file);
+                CheckDirectory(Path.GetDirectoryName(destination)!);
+                if (File.Exists(destination) && File.GetAttributes(destination).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("Installed files cannot be links.");
+                if (File.Exists(destination) && prior?.Files.Contains(file, StringComparer.OrdinalIgnoreCase) != true)
+                    throw new IOException("An unrelated file blocks installation: " + file);
+            }
+            // Preflight exclusive access before replacing any file (running instances block upgrades).
             foreach (var file in prior?.Files ?? [])
             {
                 var path = ResolveEntry(directory, file);
-                if (!File.Exists(path))
-                    continue;
-                var saved = ResolveEntry(rollback, file);
-                Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
-                File.Move(path, saved);
-                moved.Add(file);
+                if (File.Exists(path))
+                {
+                    using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                }
             }
-            foreach (var file in files)
+            Directory.CreateDirectory(rollback);
+            var moved = new List<string>();
+            var installed = new List<string>();
+            try
             {
-                var target = ResolveEntry(directory, file);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Move(ResolveEntry(staging, file), target);
-                installed.Add(file);
+                rollbackComplete = false;
+                foreach (var file in prior?.Files ?? [])
+                {
+                    var path = ResolveEntry(directory, file);
+                    if (!File.Exists(path))
+                        continue;
+                    var saved = ResolveEntry(rollback, file);
+                    Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
+                    File.Move(path, saved);
+                    moved.Add(file);
+                }
+                foreach (var file in files)
+                {
+                    var target = ResolveEntry(directory, file);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Move(ResolveEntry(staging, file), target);
+                    installed.Add(file);
+                }
+                var receipt = Path.Combine(staging, ReceiptName);
+                File.WriteAllText(receipt, JsonSerializer.Serialize(new Receipt(ProductId, "1.0.0", files.ToArray())));
+                File.Move(receipt, Path.Combine(directory, ReceiptName), true);
+                rollbackComplete = true;
             }
-            File.WriteAllText(Path.Combine(directory, ReceiptName), JsonSerializer.Serialize(new Receipt(ProductId, "1.0.0", files.ToArray())));
+            catch
+            {
+                foreach (var file in installed)
+                    File.Delete(ResolveEntry(directory, file));
+                foreach (var file in moved)
+                    File.Move(ResolveEntry(rollback, file), ResolveEntry(directory, file));
+                rollbackComplete = true;
+                throw;
+            }
         }
-        catch
+        finally
         {
-            foreach (var file in installed)
-                File.Delete(ResolveEntry(directory, file));
-            foreach (var file in moved)
-                File.Move(ResolveEntry(rollback, file), ResolveEntry(directory, file));
-            throw;
+            RemoveTemporary(directory, staging);
+            // A failed rollback retains original files for recovery rather than deleting them.
+            if (rollbackComplete)
+                RemoveTemporary(directory, rollback);
         }
-        // Staging and rollback contain only files created by this installation operation.
-        Directory.Delete(staging, true);
-        Directory.Delete(rollback, true);
+    }
+    private static void RemoveTemporary(string directory, string temporary)
+    {
+        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(temporary);
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Temporary directory escapes installation root.");
+        if (!Directory.Exists(full))
+            return;
+        CheckDirectory(full);
+        Directory.Delete(full, true);
     }
     public void Uninstall(string directory)
     {
@@ -143,6 +167,29 @@ public sealed class Installation
                 Directory.Delete(sub);
         if (!Directory.EnumerateFileSystemEntries(directory).Any())
             Directory.Delete(directory);
+    }
+    public static bool RemoveShortcutIfOwned(string link, string expectedTarget)
+    {
+        if (!File.Exists(link) || File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint))
+            return false;
+        object? shell = null;
+        object? shortcut = null;
+        try
+        {
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!);
+            shortcut = ((dynamic)shell!).CreateShortcut(Path.GetFullPath(link));
+            string target = ((dynamic)shortcut).TargetPath;
+            if (string.IsNullOrWhiteSpace(target) || !string.Equals(Path.GetFullPath(target), Path.GetFullPath(expectedTarget), StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException or IOException or UnauthorizedAccessException) { return false; }
+        finally
+        {
+            if (shortcut is not null) System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shortcut);
+            if (shell is not null) System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
+        }
+        File.Delete(link);
+        return true;
     }
     private static Receipt? ReadReceipt(string directory)
     {

@@ -25,6 +25,8 @@ UI 通过应用服务执行操作，不直接执行 SQL。SQLite 类型留在 In
 
 `WidgetFactory` 构造文件、任务、日历、便签与 Dock 共享组件。`WorkspacePresenter` 在切换前保存编辑和几何，再协调旧窗口关闭与新窗口创建。浮动窗口按组件标识管理。
 
+呈现协调由异步门串行化，隐藏或销毁前等待内容保存屏障；便签写入循环保存期间的新编辑。内容与几何分开保存，避免状态通知将旧几何覆盖到外部新设置。统一文件视图同时检查分区和关联组件可见性。
+
 位置保存为物理像素，尺寸保存为 DIP。Core 显示器布局算法将屏幕外组件约束到可见工作区。实际混合 DPI 行为仍需对应硬件验证。
 
 ## 持久化与恢复
@@ -36,6 +38,8 @@ UI 通过应用服务执行操作，不直接执行 SQL。SQLite 类型留在 In
 ## Windows 与生命周期
 
 `DesktopRuntime` 负责单实例、启动检查、托盘、提醒调度、设置和退出保存。单实例按数据目录隔离，支持请求唤出与干净退出。`TaskbarCreated` 触发托盘重建与层级重应用；业务状态不依赖 Explorer。
+
+WindowsHost 监听 foreground、minimize-end 与 desktop-switch 事件，显示器变化与 Explorer 恢复也重应用层级；不再每500ms重设层级。500ms运行脉冲仍处理单实例请求，提醒每5秒、目录刷新每30秒。Infrastructure 的 RotatingFileLog 限制运行日志为1MiB加三份历史，单条最多32768字符。整合窗口与浮窗均由 DisplayLayout 约束到可见工作区。
 
 底层窗口使用公开 Win32 z-order，不嵌入壁纸与图标之间。提醒交付受系统策略影响；应用退出期间不调度。见 [Windows ADR](adr/ADR-0006-windows-integration.md)。
 

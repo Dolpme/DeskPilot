@@ -117,6 +117,22 @@ public sealed partial class WorkbenchService
         }, cancellationToken);
     }
     public Task RemoveMembershipAsync(string path, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Memberships = s.Memberships.Where(m => m.FilePath != NormalizedPath.From(path)).ToArray() }, cancellationToken);
+    public Task ArrangeFilesAsync(Guid zoneId, IEnumerable<string> paths, CancellationToken cancellationToken = default)
+    {
+        var order = paths.Select(NormalizedPath.From).Distinct().ToArray();
+        return UpdateAsync(s =>
+        {
+            if (!s.ActiveProfile.ZoneIds.Contains(zoneId))
+                throw new ArgumentException("分区不属于当前工作空间。");
+            var selected = order.ToHashSet();
+            var options = s.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == zoneId) ?? new(zoneId);
+            return s with
+            {
+                Memberships = s.Memberships.Where(m => !selected.Contains(m.FilePath)).Concat(order.Select((p, i) => VisualMembership.Create(p.Value, zoneId, i, 0, AssignmentSource.Manual, clock.UtcNow))).ToArray(),
+                Document = s.Document with { ZoneOptions = Upsert(s.Document.ZoneOptions, options with { Sort = "custom" }, o => o.ZoneId) }
+            };
+        }, cancellationToken);
+    }
     public Task SetFileLabelsAsync(string path, IEnumerable<string> tags, CancellationToken cancellationToken = default) => UpdateAsync(s =>
         s with
         {
@@ -125,8 +141,9 @@ public sealed partial class WorkbenchService
                 FileLabels = s.Document.FileLabels.Where(f => NormalizedPath.From(f.Path) != NormalizedPath.From(path)).Append(new(NormalizedPath.From(path).Value, CleanTags(tags))).ToArray()
             }
         }, cancellationToken);
-    public Task SaveRuleAsync(ClassificationRule rule, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Rules = Upsert(s.Rules, rule, r => r.Id) }, cancellationToken);
-    public Task DeleteRuleAsync(Guid id, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Rules = s.Rules.Where(r => r.Id != id).ToArray() }, cancellationToken);
+    // Computed memberships are a cache of the ordered rule set, not independent assignments.
+    public Task SaveRuleAsync(ClassificationRule rule, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Rules = Upsert(s.Rules, rule, r => r.Id), Memberships = s.Memberships.Where(m => m.Source == AssignmentSource.Manual).ToArray() }, cancellationToken);
+    public Task DeleteRuleAsync(Guid id, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Rules = s.Rules.Where(r => r.Id != id).ToArray(), Memberships = s.Memberships.Where(m => m.Source == AssignmentSource.Manual).ToArray() }, cancellationToken);
     public IReadOnlyList<ClassificationPreviewItem> PreviewClassification(IEnumerable<FileEntry> entries) =>
         ClassificationEvaluator.Preview(entries, State.Zones.Where(z => State.ActiveProfile.ZoneIds.Contains(z.Id)), State.Rules, State.Memberships);
     public Task ApplyClassificationAsync(IEnumerable<FileEntry> entries, CancellationToken cancellationToken = default, Guid? expectedProfileId = null)
@@ -137,12 +154,14 @@ public sealed partial class WorkbenchService
             if (expectedProfileId.HasValue && s.Document.ActiveProfileId != expectedProfileId)
                 return s;
             var proposals = ClassificationEvaluator.Preview(snapshot, s.Zones.Where(z => s.ActiveProfile.ZoneIds.Contains(z.Id)), s.Rules, s.Memberships).Where(p => p.Disposition == ClassificationDisposition.Proposed).ToArray();
-            if (proposals.Length == 0)
+            var evaluatedPaths = snapshot.Select(e => e.Path).ToHashSet();
+            var retained = s.Memberships.Where(m => m.Source == AssignmentSource.Manual || !s.ActiveProfile.ZoneIds.Contains(m.ZoneId) || !evaluatedPaths.Contains(m.FilePath)).ToArray();
+            if (proposals.Length == 0 && retained.Length == s.Memberships.Length)
                 return s;
             var paths = proposals.Select(p => p.Entry.Path).ToHashSet();
             return s with
             {
-                Memberships = s.Memberships.Where(m => !paths.Contains(m.FilePath)).Concat(proposals.Select(p => VisualMembership.Create(p.Entry.Path.Value, p.TargetZoneId!.Value, 0, 0, AssignmentSource.ClassificationRule, clock.UtcNow))).ToArray()
+                Memberships = retained.Where(m => !paths.Contains(m.FilePath)).Concat(proposals.Select(p => VisualMembership.Create(p.Entry.Path.Value, p.TargetZoneId!.Value, 0, 0, AssignmentSource.ClassificationRule, clock.UtcNow))).ToArray()
             };
         }, cancellationToken);
     }

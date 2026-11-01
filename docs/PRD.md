@@ -3,6 +3,8 @@
 **Version:** 1.0 requirements  
 **Implementation:** Avalonia desktop shell with shared local SQLite state. This document describes product requirements; implementation boundaries are documented in [README](../README.md) and [architecture](ARCHITECTURE.md).
 
+**R1 reliability contract:** both modes are production modes. Editor teardown waits for persistence; calculated file memberships are invalidated on rule changes while manual assignments survive. Unified zones respect individual widget visibility. Custom order uses persistent slots. Native events drive layer recovery; logs are bounded. See [ADR-0008](adr/ADR-0008-lifecycle-and-derived-state.md) for implementation decisions and evidence boundaries.
+
 ## 1. Product statement
 
 DeskPilot is a local-first Windows desktop workspace that unifies visual file organization and personal task management. It has two first-class presentation modes backed by one shared application model.

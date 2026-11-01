@@ -18,6 +18,7 @@ public sealed class WorkspacePresenter : IDisposable
     private WorkspaceMode? _mode;
     private bool _shown;
     private bool _disposed;
+    private readonly SemaphoreSlim _reconcileGate = new(1, 1);
     public IReadOnlyList<Window> Windows => (_unified is null ? Enumerable.Empty<Window>() : new[] { _unified }).Concat(_floating.Values.Select(v => (Window)v.Window)).Concat(_controller is null ? [] : new[] { _controller }).ToArray();
     public WorkspacePresenter(UiContext context)
     {
@@ -29,13 +30,16 @@ public sealed class WorkspacePresenter : IDisposable
         context.OpenSettings = () => SettingsDialog.Open(context, this);
         context.ReportStatus = message => { _unified?.SetStatus(message); foreach (var f in _floating.Values) f.Window.SetStatus(message); };
     }
-    private void Changed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() => { if (!_disposed) Reconcile(); });
+    private void Changed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() => { if (!_disposed) _ = _context.Run(ReconcileAsync); });
     public void ShowWorkspace()
     {
         if (_disposed)
             return;
         _shown = true;
-        Reconcile();
+        _ = _context.Run(async () => { await ReconcileAsync(); ActivateWorkspace(); });
+    }
+    private void ActivateWorkspace()
+    {
         if (_unified is not null)
         {
             _unified.Show();
@@ -46,74 +50,92 @@ public sealed class WorkspacePresenter : IDisposable
         else
             OpenController();
     }
-    private void Reconcile()
+    private async Task ReconcileAsync()
     {
-        var state = _context.Service.State;
-        if (state.Document.Profiles.Length == 0)
-            return;
-        var profile = state.ActiveProfile;
-        if (Avalonia.Application.Current is { } app)
-            app.RequestedThemeVariant = profile.Theme switch
-            {
-                "light" => ThemeVariant.Light,
-                "system" => ThemeVariant.Default,
-                _ => ThemeVariant.Dark
-            };
-        if (!_shown)
-            return;
-        if (_profileId != profile.Id || _mode != profile.Mode)
+        await _reconcileGate.WaitAsync();
+        try
         {
-            _unified?.CloseForTransition();
-            _unified = null;
-            foreach (var item in _floating.Values)
-                item.Window.CloseForTransition();
-            _floating.Clear();
-            _controller?.Close();
-            _controller = null;
-            _profileId = profile.Id;
-            _mode = profile.Mode;
-        }
-        if (profile.Mode == WorkspaceMode.Unified)
-        {
-            if (_unified is null)
+            if (_disposed)
+                return;
+            // Save content before reconciliation can hide or destroy an editor. Geometry is flushed
+            // by explicit transitions; writing it here would overwrite newly requested placements.
+            if (_shown)
             {
-                _unified = new MainWindow(_context, this);
-                _unified.Show();
+                if (_unified is not null)
+                    await _unified.FlushContentAsync();
+                foreach (var entry in _floating.Values.ToArray())
+                    await entry.Window.FlushContentAsync();
             }
-            _unified.UpdateProfile();
-            return;
-        }
-        var visible = profile.Widgets.Where(w => w.IsVisible && Enum.IsDefined(w.Kind) && w.Kind <= WidgetKind.AppDock
-            && (w.ZoneId is null || state.Zones.Any(z => z.Id == w.ZoneId && z.IsVisible))
-            && (w.NoteId is null || state.Document.Notes.Any(n => n.Id == w.NoteId && !n.IsHidden))).ToArray();
-        var ids = visible.Select(w => w.Id).ToHashSet();
-        foreach (var id in _floating.Keys.Where(id => !ids.Contains(id)).ToArray())
-        {
-            _floating[id].Window.CloseForTransition();
-            _floating.Remove(id);
-        }
-        foreach (var widget in visible)
-        {
-            if (!_floating.TryGetValue(widget.Id, out var existing))
+            if (_disposed)
+                return;
+            var state = _context.Service.State;
+            if (state.Document.Profiles.Length == 0)
+                return;
+            var profile = state.ActiveProfile;
+            if (Avalonia.Application.Current is { } app)
+                app.RequestedThemeVariant = profile.Theme switch
+                {
+                    "light" => ThemeVariant.Light,
+                    "system" => ThemeVariant.Default,
+                    _ => ThemeVariant.Dark
+                };
+            if (!_shown)
+                return;
+            if (_profileId != profile.Id || _mode != profile.Mode)
             {
-                var window = new WidgetWindow(_context, profile.Id, widget);
-                _floating[widget.Id] = (window, widget);
-                window.Show();
+                _unified?.CloseForTransition();
+                _unified = null;
+                foreach (var item in _floating.Values)
+                    item.Window.CloseForTransition();
+                _floating.Clear();
+                _controller?.Close();
+                _controller = null;
+                _profileId = profile.Id;
+                _mode = profile.Mode;
             }
-            else if (existing.State != widget)
+            if (profile.Mode == WorkspaceMode.Unified)
             {
-                existing.Window.Apply(widget);
-                _floating[widget.Id] = (existing.Window, widget);
+                if (_unified is null)
+                {
+                    _unified = new MainWindow(_context, this);
+                    _unified.Show();
+                }
+                _unified.UpdateProfile();
+                return;
             }
+            var visible = profile.Widgets.Where(w => w.IsVisible && Enum.IsDefined(w.Kind) && w.Kind <= WidgetKind.AppDock
+                && (w.ZoneId is null || state.Zones.Any(z => z.Id == w.ZoneId && z.IsVisible))
+                && (w.NoteId is null || state.Document.Notes.Any(n => n.Id == w.NoteId && !n.IsHidden))).ToArray();
+            var ids = visible.Select(w => w.Id).ToHashSet();
+            foreach (var id in _floating.Keys.Where(id => !ids.Contains(id)).ToArray())
+            {
+                _floating[id].Window.CloseForTransition();
+                _floating.Remove(id);
+            }
+            foreach (var widget in visible)
+            {
+                if (!_floating.TryGetValue(widget.Id, out var existing))
+                {
+                    var window = new WidgetWindow(_context, profile.Id, widget);
+                    _floating[widget.Id] = (window, widget);
+                    window.Show();
+                }
+                else if (existing.State != widget)
+                {
+                    existing.Window.Apply(widget);
+                    _floating[widget.Id] = (existing.Window, widget);
+                }
+            }
+            _refreshController?.Invoke();
         }
-        _refreshController?.Invoke();
+        finally { _reconcileGate.Release(); }
     }
     public async Task SwitchModeAsync(WorkspaceMode mode)
     {
         await FlushAsync();
         await _context.Service.SetModeAsync(mode);
         _shown = true;
-        Reconcile();
+        await ReconcileAsync();
         if (mode == WorkspaceMode.Floating)
             OpenController();
     }
@@ -122,7 +144,7 @@ public sealed class WorkspacePresenter : IDisposable
         await FlushAsync();
         await _context.Service.SelectProfileAsync(id);
         _shown = true;
-        Reconcile();
+        await ReconcileAsync();
         await _context.Files.RefreshAsync();
     }
     public async Task FlushAsync()
@@ -136,8 +158,10 @@ public sealed class WorkspacePresenter : IDisposable
     {
         if (!_shown)
             return;
+        _unified?.EnsureVisible();
         foreach (var entry in _floating.Values.ToArray())
             entry.Window.EnsureVisible();
+        MaintainDesktopLayer();
     }
     public void MaintainDesktopLayer()
     {

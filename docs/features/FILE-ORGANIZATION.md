@@ -14,6 +14,8 @@ DeskPilot makes files easier to find without changing where those files are stor
 - Applying a classification changes only the DeskPilot database.
 - Folder portals browse existing folders without importing or moving content.
 - Unavailable paths remain visible with an unavailable state.
+- Rule changes invalidate computed memberships, retaining manual memberships; refresh recomputes enabled automatic classification.
+- Custom order persists manual slot indices without changing original files.
 
 ## Prohibited behaviors
 

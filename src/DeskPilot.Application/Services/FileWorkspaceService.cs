@@ -45,7 +45,7 @@ public sealed class FileWorkspaceService(WorkbenchService workspace, IFileCatalo
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { entry = new(path, FileSystemEntryKind.Unknown); available = false; }
             }
-            resultFiles.Add(new(entry, members.TryGetValue(path, out var member) ? member.ZoneId : existing.Portal, available, labels.GetValueOrDefault(path) ?? []));
+            resultFiles.Add(new(entry, existing.Portal, available, labels.GetValueOrDefault(path) ?? []));
         }
         bool Current() => version == Interlocked.Read(ref _refreshVersion) && workspace.State.Document.ActiveProfileId == state.Document.ActiveProfileId;
         if (!Current())

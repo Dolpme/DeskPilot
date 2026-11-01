@@ -17,6 +17,7 @@ public sealed class NotesWidget : UserControl, IFlushable
     private Guid? _selected;
     private bool _loading;
     private bool _dirty;
+    private readonly SemaphoreSlim _flushGate = new(1, 1);
     private StickyNote? _loadedNote;
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
     private readonly ComboBox _selector = new() { MinWidth = 110, MaxWidth = 230 };
@@ -117,6 +118,18 @@ public sealed class NotesWidget : UserControl, IFlushable
     }
     private void UpdatePaper() => _paper.Background = new SolidColorBrush(Color.Parse(new[] { "#227E5D34", "#228D4C57", "#225A7148", "#22567183" }[Math.Max(0, _color.SelectedIndex)]));
     public async Task FlushAsync()
+    {
+        await _flushGate.WaitAsync();
+        try
+        {
+            do
+            {
+                await FlushOnceAsync();
+            } while (_dirty && _loadedNote is not null && _context.Service.State.Document.Notes.Any(n => n.Id == _selected));
+        }
+        finally { _flushGate.Release(); }
+    }
+    private async Task FlushOnceAsync()
     {
         _saveTimer.Stop();
         if (_selected is not Guid id)

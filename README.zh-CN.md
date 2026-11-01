@@ -53,6 +53,10 @@ pwsh -NoProfile -File scripts/test-installer.ps1
 
 详见 [架构](docs/ARCHITECTURE.md)、[数据模型](docs/DATA-MODEL.md)、[设计系统](docs/UI-DESIGN-SYSTEM.md)、[技术选型](docs/adr/ADR-0004-ui-framework.md)。
 
+## 保存与布局
+
+便签隐藏或销毁前等待待保存编辑持久化，包括写入期间继续输入的内容。规则变化清除计算归属，保留手动归属。整合文件视图遵守各分区组件的显示开关。选择分区与“自定义顺序”，将文件图块拖到另一图块前保存排列。显示器和 Explorer 事件触发窗口恢复，原生窗口事件维护底层层级。运行日志在 1MiB 轮换，保留三份历史。见 [生命周期 ADR](docs/adr/ADR-0008-lifecycle-and-derived-state.md)。
+
 ## 产品边界
 
 底层模式采用公开 Win32 z-order，不嵌入壁纸与图标之间。提醒要求应用运行，受 Windows 通知策略影响。重复任务保留锚点 UTC 偏移，跨夏令时墙钟语义存在局限。物理多显示器与混合 DPI 需要硬件验证，算法测试不能替代。安装包未签名，自举卸载可能残留临时副本。

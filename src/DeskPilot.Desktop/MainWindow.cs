@@ -110,7 +110,8 @@ public sealed class MainWindow : Window
         _profiles.SelectionChanged += async (_, _) => { if (!_loading && _profiles.SelectedIndex >= 0) { var profiles = context.Service.State.Document.Profiles; var id = profiles[_profiles.SelectedIndex].Id; if (id != context.Service.State.Document.ActiveProfileId) await context.Run(() => presenter.SelectProfileAsync(id)); } };
         _clockTimer.Tick += (_, _) => TickClock();
         Opened += async (_, _) => { TickClock(); _clockTimer.Start(); RestoreGeometry(); await context.Run(() => Motion.RevealAsync(panel, context.Service.State.Document.ReducedMotion)); };
-        Closed += (_, _) => _clockTimer.Stop();
+        Closed += (_, _) => { _clockTimer.Stop(); context.Files.Refreshed -= FilesRefreshed; };
+        context.Files.Refreshed += FilesRefreshed;
         Closing += (_, e) => { if (!_allowClose) { e.Cancel = true; _ = context.Run(async () => { await FlushAsync(); Hide(); }); } };
         KeyDown += async (_, e) => { if (e.Key == Key.N && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { e.Handled = true; await context.Run(() => TaskDialogs.Edit(context)); } if (e.Key == Key.F5) { e.Handled = true; await context.Run(() => context.Files.RefreshAsync()); } };
         UpdateProfile();
@@ -120,6 +121,7 @@ public sealed class MainWindow : Window
         _clock.Text = DateTime.Now.ToString("HH:mm");
         _date.Text = DateTime.Now.ToString("M月d日 dddd");
     }
+    private void FilesRefreshed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(UpdateProfile);
     public void UpdateProfile()
     {
         var state = _context.Service.State;
@@ -168,8 +170,7 @@ public sealed class MainWindow : Window
     }
     public async Task FlushAsync()
     {
-        foreach (var flushable in this.GetVisualDescendants().OfType<IFlushable>())
-            await flushable.FlushAsync();
+        await FlushContentAsync();
         if (WindowState == WindowState.Normal)
         {
             var p = _context.Service.State.Document.Profiles.FirstOrDefault(p => p.Id == _profileId);
@@ -181,6 +182,11 @@ public sealed class MainWindow : Window
                 await _context.Service.SaveUnifiedGeometryAsync(_profileId, placement);
         }
     }
+    public async Task FlushContentAsync()
+    {
+        foreach (var flushable in this.GetVisualDescendants().OfType<IFlushable>())
+            await flushable.FlushAsync();
+    }
     private void RestoreGeometry()
     {
         if (_context.Service.State.ActiveProfile.UnifiedWindow is not { } saved)
@@ -188,8 +194,25 @@ public sealed class MainWindow : Window
         var displays = Screens.All.Select(s => new DisplayArea(s.DisplayName ?? "display", s.WorkingArea.X, s.WorkingArea.Y, s.WorkingArea.Width, s.WorkingArea.Height, s.Scaling, s.IsPrimary)).ToArray();
         var recovered = DisplayLayout.Recover(saved, displays);
         Position = new PixelPoint((int)recovered.X, (int)recovered.Y);
-        Width = Math.Max(MinWidth, recovered.Width);
-        Height = Math.Max(MinHeight, recovered.Height);
+        MinWidth = Math.Min(860, recovered.Width);
+        MinHeight = Math.Min(620, recovered.Height);
+        Width = recovered.Width;
+        Height = recovered.Height;
+    }
+    public void EnsureVisible()
+    {
+        if (WindowState != WindowState.Normal)
+            return;
+        var saved = _context.Service.State.Document.Profiles.First(p => p.Id == _profileId).UnifiedWindow;
+        var current = new WidgetState(saved?.Id ?? Guid.NewGuid(), WidgetKind.FileBrowser, Position.X, Position.Y, Width, Height,
+            DisplayId: Screens.ScreenFromWindow(this)?.DisplayName);
+        var displays = Screens.All.Select(s => new DisplayArea(s.DisplayName ?? "display", s.WorkingArea.X, s.WorkingArea.Y, s.WorkingArea.Width, s.WorkingArea.Height, s.Scaling, s.IsPrimary)).ToArray();
+        var recovered = DisplayLayout.Recover(current, displays);
+        MinWidth = Math.Min(860, recovered.Width);
+        MinHeight = Math.Min(620, recovered.Height);
+        Width = recovered.Width;
+        Height = recovered.Height;
+        Position = new PixelPoint((int)recovered.X, (int)recovered.Y);
     }
     public void CloseForTransition()
     {

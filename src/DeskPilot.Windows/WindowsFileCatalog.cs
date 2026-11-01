@@ -4,7 +4,7 @@ using System.Diagnostics;
 
 namespace DeskPilot.Windows;
 
-public sealed class WindowsFileCatalog : IFileCatalog, IDesktopReadAdapter
+public sealed class WindowsFileCatalog : IFileCatalog
 {
     public Task<CatalogResult> EnumerateAsync(string? directory = null, CancellationToken cancellationToken = default) => Task.Run(() =>
     {
@@ -66,6 +66,4 @@ public sealed class WindowsFileCatalog : IFileCatalog, IDesktopReadAdapter
         Process.Start(start);
         return Task.CompletedTask;
     }
-    public async Task<IReadOnlyList<FileEntry>> EnumerateDesktopEntriesAsync(CancellationToken cancellationToken = default) => (await EnumerateAsync(null, cancellationToken).ConfigureAwait(false)).Entries;
-    public Task OpenAsync(NormalizedPath path, CancellationToken cancellationToken = default) => OpenAsync(path.Value, cancellationToken);
 }

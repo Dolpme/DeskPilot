@@ -18,7 +18,7 @@ internal static class FileDialogs
         var tags = Ui.Input("分区标签，以逗号分隔", string.Join(", ", options?.Tags ?? []));
         var columns = new NumericUpDown { Minimum = 1, Maximum = 6, Value = options?.Columns ?? 3, Width = 100 };
         var visible = new CheckBox { Content = "显示分区", IsChecked = zone?.IsVisible ?? true };
-        var sort = new ComboBox { ItemsSource = new[] { "名称", "最新修改", "类型" }, SelectedIndex = options?.Sort switch { "modified" => 1, "type" => 2, _ => 0 } };
+        var sort = new ComboBox { ItemsSource = new[] { "名称", "最新修改", "类型", "自定义顺序" }, SelectedIndex = options?.Sort switch { "modified" => 1, "type" => 2, "custom" => 3, _ => 0 } };
         Window? dialog = null;
         var choose = Ui.Button("选择原始文件夹", () => context.Run(async () => { if (dialog is null) return; var chosen = await dialog.StorageProvider.OpenFolderPickerAsync(new() { Title = "映射原始目录，不复制内容", AllowMultiple = false }); if (chosen.FirstOrDefault()?.TryGetLocalPath() is string path) folder.Text = path; }));
         var fields = Ui.Stack(Ui.Label("名称", name), visible, Ui.Label("文件夹映射", folder), choose, Ui.Text("映射会读取原目录内容；不会复制、移动或删除文件。留空即为纯视觉分区。", "muted"), Ui.Label("分区标签", tags), Ui.Row(Ui.Label("列数上限", columns), Ui.Label("默认排序", sort)));
@@ -35,6 +35,7 @@ internal static class FileDialogs
             {
                 1 => "modified",
                 2 => "type",
+                3 => "custom",
                 _ => "name"
             }));
             await context.Files.RefreshAsync();
@@ -90,8 +91,8 @@ internal static class FileDialogs
             foreach (var rule in context.Service.State.Rules.Where(r => context.Service.State.ActiveProfile.ZoneIds.Contains(r.TargetZoneId)).OrderByDescending(r => r.Priority))
             {
                 var enabled = new CheckBox { Content = rule.Name, IsChecked = rule.IsEnabled };
-                enabled.IsCheckedChanged += async (_, _) => await context.Run(() => context.Service.SaveRuleAsync(ClassificationRule.Create(rule.Name, rule.Priority, rule.TargetZoneId, rule.Conditions, enabled.IsChecked == true, rule.Id)));
-                rows.Children.Add(Ui.Panel(Ui.Stack(Ui.Row(enabled, Ui.Text("优先级 " + rule.Priority, "muted"), Ui.Button("编辑", () => context.Run(async () => { await EditRule(context, rule, dialog); Render(); })), Ui.Button("删除", () => context.Run(async () => { await context.Service.DeleteRuleAsync(rule.Id); Render(); }))), Ui.Text(string.Join(" AND ", rule.Conditions.Select(c => c.Type + ": " + c.Value)), "muted"))));
+                enabled.IsCheckedChanged += async (_, _) => await context.Run(async () => { await context.Service.SaveRuleAsync(ClassificationRule.Create(rule.Name, rule.Priority, rule.TargetZoneId, rule.Conditions, enabled.IsChecked == true, rule.Id)); await context.Files.RefreshAsync(); });
+                rows.Children.Add(Ui.Panel(Ui.Stack(Ui.Row(enabled, Ui.Text("优先级 " + rule.Priority, "muted"), Ui.Button("编辑", () => context.Run(async () => { await EditRule(context, rule, dialog); Render(); })), Ui.Button("删除", () => context.Run(async () => { await context.Service.DeleteRuleAsync(rule.Id); await context.Files.RefreshAsync(); Render(); }))), Ui.Text(string.Join(" AND ", rule.Conditions.Select(c => c.Type + ": " + c.Value)), "muted"))));
             }
         }
         Render();
@@ -126,6 +127,7 @@ internal static class FileDialogs
         var content = Ui.Stack(Ui.Label("名称", name), Ui.Row(Ui.Label("目标分区", target), Ui.Label("优先级", priority)), enabled, Ui.Text("所有条件必须同时匹配；通配符支持 * 和 ?。", "muted"), rows, Ui.Action("＋ 添加条件", () => Add()));
         var dialog = Dialogs.Form(rule is null ? "新建规则" : "编辑规则", content, () => context.Service.SaveRuleAsync(ClassificationRule.Create(name.Text ?? "", (int)(priority.Value ?? 0), zones[target.SelectedIndex].Id, fields.Select(f => ClassificationCondition.Create((ClassificationConditionType)f.Type.SelectedIndex, f.Value.Text ?? "")), enabled.IsChecked == true, rule?.Id)), out _);
         await context.ShowDialog(dialog, owner);
+        await context.Files.RefreshAsync();
     }
     public static async Task Preview(UiContext context)
     {

@@ -67,4 +67,6 @@ Floating layers support normal, topmost, ordinary bottom z-order, and an opt-in 
 
 Reminders require a running application and are subject to Windows policy. Recurrence retains its anchor UTC offset; daylight-saving wall-clock transitions remain a limitation. Physical multi-monitor and mixed-DPI behavior requires hardware verification beyond geometry tests. Installer binaries are unsigned. Self-uninstall may leave a temporary bootstrap copy. Release evidence and outstanding checks are recorded under artifacts/R2 when available; screenshots are not generated from mockups.
 
-No license for DeskPilot's own source has been selected; this repository does not grant an open-source license. Publishing generates third-party notices from restored dependencies.
+## License
+
+DeskPilot's original source code and documentation are licensed under the [MIT License](LICENSE). The UI reference images in `references/R2-UI/` and third-party components are subject to their respective rights and license terms. The publish script generates third-party notices from restored dependencies.

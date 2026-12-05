@@ -34,17 +34,18 @@ public sealed class SqliteDatabase
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        int version;
         await using (var check = connection.CreateCommand())
         {
             check.CommandText = "PRAGMA quick_check;";
             if (!string.Equals((string?)await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), "ok", StringComparison.Ordinal))
                 throw new InvalidDataException("Database integrity check failed; restore a DeskPilot backup. No data was reset.");
             check.CommandText = "PRAGMA user_version;";
-            var version = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
-            if (version > 2)
+            version = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+            if (version > 3)
                 throw new InvalidDataException("Database was created by a newer DeskPilot version.");
             check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tasks';";
-            if (version < 2 && Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) > 0)
+            if (version < 3 && Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) > 0)
             {
                 var path = fullMigrationBackupPath();
                 await using var backup = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
@@ -111,10 +112,11 @@ public sealed class SqliteDatabase
             );
             CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
             INSERT OR IGNORE INTO schema_migrations VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
-            PRAGMA user_version = 2;
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        string fullMigrationBackupPath() => DatabasePath + ".pre-migration-" + Guid.NewGuid().ToString("N") + ".db";
+        if (version < 3)
+            await new SqliteWorkbenchRepository(this).MigrateGlobalFilesAsync(cancellationToken).ConfigureAwait(false);
+        string fullMigrationBackupPath() => DatabasePath + ".pre-r2-" + Guid.NewGuid().ToString("N") + ".db";
     }
 
     internal async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)

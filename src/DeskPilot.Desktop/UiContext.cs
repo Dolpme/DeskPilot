@@ -12,6 +12,7 @@ public sealed class UiContext(WorkbenchService service, IFileCatalog catalog)
     public IFileCatalog Catalog { get; } = catalog;
     public FileWorkspaceService Files { get; } = new(service, catalog);
     public WindowsShellIcons Icons { get; } = new();
+    public Action<string>? Trace { get; init; }
     public Action<string>? ReportStatus
     {
         get; set;
@@ -24,6 +25,7 @@ public sealed class UiContext(WorkbenchService service, IFileCatalog catalog)
     {
         get; set;
     }
+    public Func<Task>? ManageDesktop { get; set; }
     public Action? ShowWorkspace
     {
         get; set;
@@ -41,6 +43,10 @@ public sealed class UiContext(WorkbenchService service, IFileCatalog catalog)
         get; set;
     }
     public string DataDirectory { get; set; } = "";
+    public bool IsolatedRun { get; init; }
+    public SystemPreferencesCoordinator? SystemPreferences { get; set; }
+    public Task RestoreAsync(string source, CancellationToken cancellationToken = default) =>
+        SystemPreferences?.RestoreAsync(source, cancellationToken) ?? Service.RestoreAsync(source, cancellationToken);
     public async Task Run(Func<Task> action, string? success = null)
     {
         try
@@ -49,7 +55,7 @@ public sealed class UiContext(WorkbenchService service, IFileCatalog catalog)
             if (success is not null)
                 Report(success);
         }
-        catch (Exception ex) { Report("操作未完成：" + ex.Message); }
+        catch (Exception ex) { Trace?.Invoke("UI operation failed: " + ex); Report("操作未完成：" + ex.Message); }
     }
     public void Report(string message) => Dispatcher.UIThread.Post(() => ReportStatus?.Invoke(message));
     public async Task ShowDialog(Window dialog, Window? owner = null)

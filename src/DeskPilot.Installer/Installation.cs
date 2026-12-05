@@ -28,7 +28,7 @@ public sealed class Installation
             if (current.Exists && current.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("Installation path cannot contain links or junctions.");
     }
-    public void Install(Stream payload, string directory, string installerPath)
+    public void Install(Stream payload, string directory, string installerPath, IInstallationIntegration? integration = null)
     {
         directory = Path.GetFullPath(directory);
         CheckDirectory(directory);
@@ -81,6 +81,7 @@ public sealed class Installation
             Directory.CreateDirectory(rollback);
             var moved = new List<string>();
             var installed = new List<string>();
+            var integrationAttempted = false;
             try
             {
                 rollbackComplete = false;
@@ -102,17 +103,32 @@ public sealed class Installation
                     installed.Add(file);
                 }
                 var receipt = Path.Combine(staging, ReceiptName);
-                File.WriteAllText(receipt, JsonSerializer.Serialize(new Receipt(ProductId, "1.0.0", files.ToArray())));
+                File.WriteAllText(receipt, JsonSerializer.Serialize(new Receipt(ProductId, typeof(Installation).Assembly.GetName().Version!.ToString(3), files.ToArray())));
+                if (integration is not null)
+                {
+                    integrationAttempted = true;
+                    integration.Apply(directory);
+                }
+                // Publish the receipt last: a shell or receipt failure still has the
+                // previous receipt and original payload available for compensation.
                 File.Move(receipt, Path.Combine(directory, ReceiptName), true);
                 rollbackComplete = true;
             }
-            catch
+            catch (Exception failure)
             {
+                var errors = new List<Exception>();
+                if (integrationAttempted)
+                    try { integration!.Rollback(); } catch (Exception rollbackFailure) { errors.Add(rollbackFailure); }
+                var filesRestored = true;
                 foreach (var file in installed)
-                    File.Delete(ResolveEntry(directory, file));
+                    try { File.Delete(ResolveEntry(directory, file)); }
+                    catch (Exception rollbackFailure) { filesRestored = false; errors.Add(rollbackFailure); }
                 foreach (var file in moved)
-                    File.Move(ResolveEntry(rollback, file), ResolveEntry(directory, file));
-                rollbackComplete = true;
+                    try { File.Move(ResolveEntry(rollback, file), ResolveEntry(directory, file)); }
+                    catch (Exception rollbackFailure) { filesRestored = false; errors.Add(rollbackFailure); }
+                rollbackComplete = filesRestored;
+                if (errors.Count > 0)
+                    throw new AggregateException("Installation failed and compensation was incomplete; preserve the error log and rollback directory.", new[] { failure }.Concat(errors));
                 throw;
             }
         }

@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:DeskPilot.Desktop.ViewModels" x:DataType="vm:FileWorkspaceViewModel" x:Class="DeskPilot.Desktop.Views.FileWorkspaceSurface">
+  <Grid x:Name="FileWorkspaceLayout" RowDefinitions="Auto,*,Auto" RowSpacing="12">
+    <StackPanel x:Name="FileOperationArea" Spacing="10">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+          <PathIcon Data="{StaticResource FolderIcon}" Foreground="{DynamicResource AccentBrush}" Width="20" Height="20" VerticalAlignment="Center"/>
+          <TextBlock Classes="heading widgetHeading" Text="文件工作区" VerticalAlignment="Center"/>
+        </StackPanel>
+        <ComboBox x:Name="PresentationMode" Grid.Column="1" MinWidth="112" AutomationProperties.Name="文件工作区显示方式"><ComboBoxItem Content="分组视图"/><ComboBoxItem Content="标签视图"/></ComboBox>
+      </Grid>
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+        <TextBox x:Name="FileSearch" Watermark="搜索文件、路径或标签"/>
+        <Button x:Name="FileClearFilters" Grid.Column="1" Content="清除" Classes="ghost" IsVisible="False" AutomationProperties.Name="清除文件筛选"/>
+        <ToggleButton x:Name="CompactFileTools" Grid.Column="2" Content="筛选与工具" Classes="fileToolsToggle" AutomationProperties.Name="展开筛选与文件工具"/>
+      </Grid>
+      <Expander x:Name="FileTools" Header="工具与筛选" IsExpanded="False" IsVisible="False" Classes="filegroup compactFileTools" HorizontalAlignment="Stretch">
+        <StackPanel Spacing="6">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><WrapPanel x:Name="FileCommands" Orientation="Horizontal"/></ScrollViewer>
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><WrapPanel x:Name="FileFilters" Orientation="Horizontal"/></ScrollViewer>
+          <TextBlock x:Name="FileBreadcrumb" Classes="muted" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </Expander>
+      <ProgressBar x:Name="FileLoading" IsIndeterminate="True" IsVisible="{Binding IsLoading}" Height="2"/>
+    </StackPanel>
+    <Grid x:Name="FileContentLayout" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="12">
+      <Border x:Name="CategorySidebar" Padding="0,0,0,4" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+          <Button x:Name="PreviousCategory" Classes="ghost" Width="32" Height="36" Padding="8" AutomationProperties.Name="向前浏览分类" ToolTip.Tip="向前浏览分类"><PathIcon Data="M10,2 L3,9 L10,16 L12,14 L7,9 L12,4 Z" Width="10" Height="14"/></Button>
+          <ScrollViewer x:Name="CategoryScroll" Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="CategoryNavigation" Orientation="Horizontal"/>
+          </ScrollViewer>
+          <Button x:Name="NextCategory" Grid.Column="2" Classes="ghost" Width="32" Height="36" Padding="8" AutomationProperties.Name="向后浏览分类" ToolTip.Tip="向后浏览分类"><PathIcon Data="M5,2 L12,9 L5,16 L3,14 L8,9 L3,4 Z" Width="10" Height="14"/></Button>
+        </Grid>
+      </Border>
+      <Grid x:Name="FileRowsArea" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="6">
+        <TextBlock x:Name="ActiveCategoryLabel" FontSize="13" FontWeight="SemiBold" Margin="0,2,0,4" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+        <ScrollViewer x:Name="FileResultsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <WrapPanel x:Name="FileGroups" Orientation="Horizontal"/>
+        </ScrollViewer>
+      </Grid>
+    </Grid>
+    <TextBlock x:Name="FileStatus" Grid.Row="2" Classes="muted" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+  </Grid>
+</UserControl>

@@ -288,15 +288,15 @@
           "Avalonia": "[11.3.22, )",
           "Avalonia.Desktop": "[11.3.22, )",
           "Avalonia.Themes.Fluent": "[11.3.22, )",
-          "DeskPilot.Application": "[1.0.0, )",
-          "DeskPilot.Infrastructure": "[1.0.0, )",
-          "DeskPilot.Windows": "[1.0.0, )"
+          "DeskPilot.Application": "[1.2.0, )",
+          "DeskPilot.Infrastructure": "[1.2.0, )",
+          "DeskPilot.Windows": "[1.2.0, )"
         }
       },
       "deskpilot.application": {
         "type": "Project",
         "dependencies": {
-          "DeskPilot.Core": "[1.0.0, )"
+          "DeskPilot.Core": "[1.2.0, )"
         }
       },
       "deskpilot.core": {
@@ -305,16 +305,16 @@
       "deskpilot.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "DeskPilot.Application": "[1.0.0, )",
-          "DeskPilot.Core": "[1.0.0, )",
+          "DeskPilot.Application": "[1.2.0, )",
+          "DeskPilot.Core": "[1.2.0, )",
           "Microsoft.Data.Sqlite": "[10.0.0, )"
         }
       },
       "deskpilot.windows": {
         "type": "Project",
         "dependencies": {
-          "DeskPilot.Application": "[1.0.0, )",
-          "DeskPilot.Core": "[1.0.0, )"
+          "DeskPilot.Application": "[1.2.0, )",
+          "DeskPilot.Core": "[1.2.0, )"
         }
       },
       "Avalonia": {

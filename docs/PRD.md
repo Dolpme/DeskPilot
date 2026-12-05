@@ -1,9 +1,9 @@
 # Product Requirements Document — DeskPilot
 
-**Version:** 1.0 requirements  
+**Version:** R2 / 1.2.0 requirements
 **Implementation:** Avalonia desktop shell with shared local SQLite state. This document describes product requirements; implementation boundaries are documented in [README](../README.md) and [architecture](ARCHITECTURE.md).
 
-**R1 reliability contract:** both modes are production modes. Editor teardown waits for persistence; calculated file memberships are invalidated on rule changes while manual assignments survive. Unified zones respect individual widget visibility. Custom order uses persistent slots. Native events drive layer recovery; logs are bounded. See [ADR-0008](adr/ADR-0008-lifecycle-and-derived-state.md) for implementation decisions and evidence boundaries.
+**R2 contract:** both modes are production modes with one global category/rule/membership model. Workspaces own layout, category visibility, current view and appearance. First run installs ten versioned default categories/rules, scans only real desktop entries and explicitly mapped directories, and opens Unified Workspace. Grouped FileWorkspace is the default; tabs share data and state. Floating Desktop defaults to one aggregate file window; separate category windows are optional. Editor teardown drains pending edits, including changes made during persistence. See [ADR-0009](adr/ADR-0009-global-file-workspace.md) and [ADR-0011](adr/ADR-0011-shared-presentation.md).
 
 ## 1. Product statement
 
@@ -31,7 +31,7 @@ Independent, freely positioned components inspired by Coodesker:
 - App dock/launcher.
 - Optional information widgets.
 
-Each component supports position, size, visibility, z-order, and display assignment. Desktop layering uses public Win32 z-order; embedding between wallpaper and desktop icons is not provided.
+Each component supports position, size, visibility, collapse, locking, opacity and display assignment. New workspaces request desktop-host attachment and lock component positions by default; saved existing layer preferences are preserved. Daily activation restores components without opening management. The tray and widget More menu explicitly open desktop management, including recovery when all components are hidden. The controller offers Fix to Desktop (attach and lock) and Adjust Layout (temporarily float and unlock), with actual attachment counts. Floating titles retain Collapse and More; other window actions remain available in More. Collapsed views preserve editors and display summaries from the actual current view, retaining visible errors. Initial or explicitly rearranged layouts prefer compact screen edges with a slim horizontal Dock; saved manual layouts take precedence. Normal floating layers remain available, including topmost and ordinary bottom placement. Desktop-host attachment must fall back visibly if host/DPI/attachment checks fail. HWND_BOTTOM is never considered embedding. Wallpaper, desktop icon input, Explorer restart, virtual desktops and physical mixed-DPI behavior require Windows runtime evidence; native unit tests alone do not accept them. See [ADR-0010](adr/ADR-0010-desktop-layers.md).
 
 ## 2. Confirmed product decisions
 
@@ -63,6 +63,7 @@ Each component supports position, size, visibility, z-order, and display assignm
 - Store per-item visual coordinates and display metadata.
 - Support drag/drop between zones as a metadata-only membership change.
 - Removing a zone must not delete its referenced files; the product must ask how to reassign or leave references ungrouped.
+- Explicit references survive zone removal independently of membership; a selected reassignment is manual and takes priority over rules.
 
 ### FR-FILE-02: File presentation
 
@@ -74,7 +75,7 @@ Each component supports position, size, visibility, z-order, and display assignm
 
 ### FR-FILE-03: Classification
 
-Initial supported rule conditions: extension equals, filename contains, filename wildcard, and entry kind. Rules are ordered by descending priority. Conditions within one rule use AND semantics. Manual assignments override automatic suggestions. Classification produces a preview and updates only DeskPilot visual-membership data after user confirmation.
+Supported rule conditions: extension equals, filename contains, filename wildcard, and entry kind; conditions within a rule use AND. Priority is manual membership, user-defined rules, built-in defaults, then uncategorized fallback. Rules within a family use descending numeric priority. First run enables automatic visual classification, and the user can disable it globally; explicit preview/apply remains available. Changing rules clears computed memberships and preserves manual ones. A file has only one global visual membership regardless of workspace. Default rules are versioned and user edits must survive restart/upgrade.
 
 Creation/modification time and size rule conditions are outside the current scope.
 
@@ -84,6 +85,7 @@ Creation/modification time and size rule conditions are outside the current scop
 - Today, upcoming, completed, and overdue views.
 - Title, notes, priority, due date, reminder, tags, subtasks, recurrence.
 - Quick add, edit, complete, reopen, search, and history.
+- Reopening a recurring occurrence preserves its generated successor and edits; completing it again must not generate a duplicate successor.
 - All core task operations work offline.
 
 ### FR-TASK-02: Reminders

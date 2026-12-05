@@ -6,7 +6,7 @@ namespace DeskPilot.Desktop;
 
 internal static class Dialogs
 {
-    public static Window Form(string title, Control fields, Func<Task> save, out Button saveButton, string saveLabel = "保存")
+    public static Window Form(string title, Control fields, Func<Task> save, out Button saveButton, string saveLabel = "保存", bool scrollFields = true)
     {
         var error = Ui.Text("", "muted");
         var window = new Window { Title = "DeskPilot · " + title, Width = 540, Height = 680, MinWidth = 420, MinHeight = 320, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -14,7 +14,7 @@ internal static class Dialogs
         saveButton = button;
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = new Thickness(22), RowSpacing = 14 };
         root.Children.Add(Ui.Text(title, "heading"));
-        var scroll = Ui.Scroll(fields);
+        var scroll = scrollFields ? Ui.Scroll(fields) : fields;
         Grid.SetRow(scroll, 1);
         root.Children.Add(scroll);
         var footer = Ui.Stack(error, Ui.Row(Ui.Action("取消", window.Close, "ghost"), button));

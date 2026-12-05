@@ -16,12 +16,11 @@ internal static class FileDialogs
         var name = Ui.Input("分区名称", zone?.Name);
         var folder = Ui.Input("文件夹映射路径（可选）", options?.FolderPath);
         var tags = Ui.Input("分区标签，以逗号分隔", string.Join(", ", options?.Tags ?? []));
-        var columns = new NumericUpDown { Minimum = 1, Maximum = 6, Value = options?.Columns ?? 3, Width = 100 };
-        var visible = new CheckBox { Content = "显示分区", IsChecked = zone?.IsVisible ?? true };
+        var visible = new CheckBox { Content = "在所有空间启用此分类", IsChecked = zone?.IsVisible ?? true };
         var sort = new ComboBox { ItemsSource = new[] { "名称", "最新修改", "类型", "自定义顺序" }, SelectedIndex = options?.Sort switch { "modified" => 1, "type" => 2, "custom" => 3, _ => 0 } };
         Window? dialog = null;
         var choose = Ui.Button("选择原始文件夹", () => context.Run(async () => { if (dialog is null) return; var chosen = await dialog.StorageProvider.OpenFolderPickerAsync(new() { Title = "映射原始目录，不复制内容", AllowMultiple = false }); if (chosen.FirstOrDefault()?.TryGetLocalPath() is string path) folder.Text = path; }));
-        var fields = Ui.Stack(Ui.Label("名称", name), visible, Ui.Label("文件夹映射", folder), choose, Ui.Text("映射会读取原目录内容；不会复制、移动或删除文件。留空即为纯视觉分区。", "muted"), Ui.Label("分区标签", tags), Ui.Row(Ui.Label("列数上限", columns), Ui.Label("默认排序", sort)));
+        var fields = Ui.Stack(Ui.Label("名称", name), visible, Ui.Label("文件夹映射", folder), choose, Ui.Text("映射会读取原目录内容；不会复制、移动或删除文件。留空即为纯视觉分区。", "muted"), Ui.Label("分区标签", tags), Ui.Label("默认排序", sort));
         dialog = Dialogs.Form(id.HasValue ? "编辑分区" : "新建分区", fields, async () =>
         {
             var path = string.IsNullOrWhiteSpace(folder.Text) ? null : NormalizedPath.From(folder.Text).Value;
@@ -31,7 +30,7 @@ internal static class FileDialogs
             {
                 Name = name.Text ?? "",
                 IsVisible = visible.IsChecked == true
-            }, new(zoneId, path, (tags.Text ?? "").Split([',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), (int)(columns.Value ?? 3), sort.SelectedIndex switch
+            }, new(zoneId, path, (tags.Text ?? "").Split([',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), options?.Columns ?? 3, sort.SelectedIndex switch
             {
                 1 => "modified",
                 2 => "type",
@@ -50,17 +49,22 @@ internal static class FileDialogs
         void Render()
         {
             rows.Children.Clear();
-            rows.Children.Add(Ui.Text("显示、排序或移除当前工作空间的分区。", "muted"));
-            foreach (var id in context.Service.State.ActiveProfile.ZoneIds)
+            rows.Children.Add(Ui.Text("显示与排序仅影响当前空间；移除分类会影响所有工作空间。", "muted"));
+            foreach (var id in context.Service.State.ActiveProfile.ZoneIds.Concat(context.Service.State.Zones.OrderBy(z => z.SortOrder).Select(z => z.Id)).Distinct())
             {
                 var zone = context.Service.State.Zones.First(z => z.Id == id);
-                var visible = new CheckBox { Content = zone.Name, IsChecked = zone.IsVisible };
-                visible.IsCheckedChanged += async (_, _) => await context.Run(() => context.Service.SaveZoneAsync(zone with { IsVisible = visible.IsChecked == true }, context.Service.State.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == id) ?? new(id)));
+                var visible = new CheckBox { Content = zone.Name, IsChecked = context.Service.State.ActiveProfile.ZoneIds.Contains(id) };
+                visible.IsCheckedChanged += async (_, _) => await context.Run(async () =>
+                {
+                    var current = context.Service.State.ActiveProfile;
+                    await context.Service.SaveProfileAsync(current with { ZoneIds = visible.IsChecked == true ? current.ZoneIds.Append(id).Distinct().ToArray() : current.ZoneIds.Where(z => z != id).ToArray() });
+                });
                 async Task Reorder(int delta)
                 {
                     var p = context.Service.State.ActiveProfile;
                     var ids = p.ZoneIds.ToList();
                     var index = ids.IndexOf(id);
+                    if (index < 0) return;
                     var target = Math.Clamp(index + delta, 0, ids.Count - 1);
                     ids.RemoveAt(index);
                     ids.Insert(target, id);
@@ -70,14 +74,43 @@ internal static class FileDialogs
                     });
                     Render();
                 }
-                rows.Children.Add(Ui.Row(visible, Ui.Button("↑", () => context.Run(() => Reorder(-1))), Ui.Button("↓", () => context.Run(() => Reorder(1))), Ui.Button("编辑", () => context.Run(async () => { await EditZone(context, id, dialog); Render(); })),
-                    Ui.Button("移除", () => context.Run(async () => { if (await Dialogs.Confirm(context, "移除视觉分区", "移除该分区、分类规则和分区映射，相关文件留在原始位置并恢复为未分区。", dialog)) { await context.Service.DeleteZoneAsync(id); await context.Files.RefreshAsync(); Render(); } }))));
+                var detach = Ui.Button("独立窗口", () => context.Run(async () =>
+                {
+                    var profile = context.Service.State.ActiveProfile;
+                    var window = profile.Widgets.FirstOrDefault(w => w.ZoneId == id) ?? new WidgetState(Guid.NewGuid(), WidgetKind.FileBrowser, 120, 120, 720, 580, ZoneId: id);
+                    await context.Service.SaveWidgetAsync(profile.Id, window with { IsVisible = true });
+                    if (context.SwitchMode is not null) await context.SwitchMode(WorkspaceMode.Floating);
+                    dialog.Close();
+                }), "ghost");
+                ToolTip.SetTip(detach, "高级：为此分类创建独立窗口；聚合文件工作区继续保留。");
+                rows.Children.Add(Ui.Stack(Ui.Row(visible,detach),Ui.Row( Ui.Button("↑", () => context.Run(() => Reorder(-1))), Ui.Button("↓", () => context.Run(() => Reorder(1))), Ui.Button("编辑", () => context.Run(async () => { await EditZone(context, id, dialog); Render(); })),
+                    Ui.Button("移除", () => context.Run(async () => { await RemoveZone(context, zone, dialog); Render(); })))));
             }
             rows.Children.Add(Ui.Button("＋ 新建分区", () => context.Run(async () => { await EditZone(context, owner: dialog); Render(); })));
         }
         Render();
         dialog.Content = new Border { Padding = new Thickness(20), Child = Ui.Scroll(rows) };
         await context.ShowDialog(dialog);
+    }
+    private static async Task RemoveZone(UiContext context, DesktopZone zone, Window owner)
+    {
+        var alternatives = context.Service.State.Zones.Where(z => z.Id != zone.Id).ToArray();
+        var destination = new ComboBox
+        {
+            ItemsSource = new[] { "保留引用并重新分类；关闭自动分类时保持未分区" }.Concat(alternatives.Select(z => "归入：" + z.Name)).ToArray(),
+            SelectedIndex = 0,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
+        };
+        var fields = Ui.Stack(Ui.Text("从所有工作空间移除“" + zone.Name + "”及其规则和目录映射。已保存的文件引用与标签保留，原始文件不变。"),
+            Ui.Label("原分区文件如何处理", destination));
+        var dialog = Dialogs.Form("移除视觉分区", fields, async () =>
+        {
+            var target = destination.SelectedIndex > 0 ? alternatives[destination.SelectedIndex - 1].Id : (Guid?)null;
+            await context.Service.DeleteZoneAsync(zone.Id, target);
+            await context.Files.RefreshAsync();
+        }, out _, "移除分区");
+        dialog.Height = 340;
+        await context.ShowDialog(dialog, owner);
     }
     public static async Task Rules(UiContext context)
     {
@@ -86,12 +119,12 @@ internal static class FileDialogs
         void Render()
         {
             rows.Children.Clear();
-            rows.Children.Add(Ui.Text("条件之间为 AND；优先级高的规则先匹配；手动归属优先。", "muted"));
+            rows.Children.Add(Ui.Text("全局规则：手动归属 → 用户规则 → 内置规则 → 未分类；同类规则按优先级匹配。", "muted"));
             rows.Children.Add(Ui.Button("＋ 新建规则", () => context.Run(async () => { await EditRule(context, null, dialog); Render(); }), "primary"));
-            foreach (var rule in context.Service.State.Rules.Where(r => context.Service.State.ActiveProfile.ZoneIds.Contains(r.TargetZoneId)).OrderByDescending(r => r.Priority))
+            foreach (var rule in context.Service.State.Rules.OrderBy(r => r.IsBuiltIn).ThenByDescending(r => r.Priority))
             {
                 var enabled = new CheckBox { Content = rule.Name, IsChecked = rule.IsEnabled };
-                enabled.IsCheckedChanged += async (_, _) => await context.Run(async () => { await context.Service.SaveRuleAsync(ClassificationRule.Create(rule.Name, rule.Priority, rule.TargetZoneId, rule.Conditions, enabled.IsChecked == true, rule.Id)); await context.Files.RefreshAsync(); });
+                enabled.IsCheckedChanged += async (_, _) => await context.Run(async () => { await context.Service.SaveRuleAsync(ClassificationRule.Create(rule.Name, rule.Priority, rule.TargetZoneId, rule.Conditions, enabled.IsChecked == true, rule.Id, rule.IsBuiltIn)); await context.Files.RefreshAsync(); });
                 rows.Children.Add(Ui.Panel(Ui.Stack(Ui.Row(enabled, Ui.Text("优先级 " + rule.Priority, "muted"), Ui.Button("编辑", () => context.Run(async () => { await EditRule(context, rule, dialog); Render(); })), Ui.Button("删除", () => context.Run(async () => { await context.Service.DeleteRuleAsync(rule.Id); await context.Files.RefreshAsync(); Render(); }))), Ui.Text(string.Join(" AND ", rule.Conditions.Select(c => c.Type + ": " + c.Value)), "muted"))));
             }
         }
@@ -101,11 +134,11 @@ internal static class FileDialogs
     }
     private static async Task EditRule(UiContext context, ClassificationRule? rule, Window owner)
     {
-        var zones = context.Service.State.Zones.Where(z => context.Service.State.ActiveProfile.ZoneIds.Contains(z.Id)).ToArray();
+        var zones = context.Service.State.Zones.ToArray();
         if (zones.Length == 0)
             throw new ArgumentException("请先创建分区。");
         var name = Ui.Input("规则名称", rule?.Name);
-        var priority = new NumericUpDown { Minimum = -10000, Maximum = 10000, Value = rule?.Priority ?? 10, Width = 120 };
+        var priority = new NumericUpDown { Minimum = int.MinValue, Maximum = int.MaxValue, Value = rule?.Priority ?? 10, Width = 120 };
         var target = new ComboBox { ItemsSource = zones.Select(z => z.Name).ToArray(), SelectedIndex = rule is null ? 0 : Array.FindIndex(zones, z => z.Id == rule.TargetZoneId) };
         var enabled = new CheckBox { Content = "启用规则", IsChecked = rule?.IsEnabled ?? true };
         var rows = new StackPanel { Spacing = 8 };
@@ -125,7 +158,7 @@ internal static class FileDialogs
         foreach (var condition in rule?.Conditions ?? [ClassificationCondition.Create(ClassificationConditionType.ExtensionEquals, "pdf")])
             Add(condition);
         var content = Ui.Stack(Ui.Label("名称", name), Ui.Row(Ui.Label("目标分区", target), Ui.Label("优先级", priority)), enabled, Ui.Text("所有条件必须同时匹配；通配符支持 * 和 ?。", "muted"), rows, Ui.Action("＋ 添加条件", () => Add()));
-        var dialog = Dialogs.Form(rule is null ? "新建规则" : "编辑规则", content, () => context.Service.SaveRuleAsync(ClassificationRule.Create(name.Text ?? "", (int)(priority.Value ?? 0), zones[target.SelectedIndex].Id, fields.Select(f => ClassificationCondition.Create((ClassificationConditionType)f.Type.SelectedIndex, f.Value.Text ?? "")), enabled.IsChecked == true, rule?.Id)), out _);
+        var dialog = Dialogs.Form(rule is null ? "新建规则" : "编辑规则", content, () => context.Service.SaveRuleAsync(ClassificationRule.Create(name.Text ?? "", (int)(priority.Value ?? 0), zones[target.SelectedIndex].Id, fields.Select(f => ClassificationCondition.Create((ClassificationConditionType)f.Type.SelectedIndex, f.Value.Text ?? "")), enabled.IsChecked == true, rule?.Id, rule?.IsBuiltIn ?? false)), out _);
         await context.ShowDialog(dialog, owner);
         await context.Files.RefreshAsync();
     }

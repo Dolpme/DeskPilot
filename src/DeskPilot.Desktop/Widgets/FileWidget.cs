@@ -1,6 +1,13 @@
+using Avalonia.Markup.Xaml;
+using DeskPilot.Desktop.Controls;
+using DeskPilot.Desktop.ViewModels;
+using DeskPilot.Core.Workspaces;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.Platform.Storage;
@@ -9,8 +16,10 @@ using DeskPilot.Core.Files;
 
 namespace DeskPilot.Desktop.Widgets;
 
-public sealed class FileWidget : UserControl
+public sealed partial class FileWidget : UserControl, IFlushable, ICollapsedSummarySource
 {
+    public string CollapsedSummary => (_activeCategory.Text ?? "文件") + " · " + (_status.Text ?? "正在读取");
+    public event EventHandler? SummaryChanged;
     public long RenderCount
     {
         get; private set;
@@ -21,36 +30,110 @@ public sealed class FileWidget : UserControl
     private bool _ungrouped;
     private string? _browsePath;
     private DisplayFile[]? _browseFiles;
-    private readonly TextBox _search = Ui.Named(Ui.Input("搜索文件名称、路径或标签"), "FileSearch");
+    private readonly TextBox _search;
+    private readonly Button _clearFilters;
+    private readonly ComboBox _presentation;
+    private readonly Grid _fileLayout;
+    private readonly Border _categoryRail;
+    private readonly Grid _rowsArea;
+    private readonly TextBlock _activeCategory;
+    private readonly Expander _tools;
+    private readonly ToggleButton _compactTools;
+    private bool? _compact;
+    private readonly FileWorkspaceViewModel _viewModel = new();
+    private bool _restoringView;
+    private readonly Guid _profileId;
+    private FileViewState? _pendingView;
+    private readonly SemaphoreSlim _flushGate = new(1, 1);
+    private readonly DispatcherTimer _viewSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly ComboBox _type = new() { ItemsSource = new[] { "全部类型", "文件夹", "文档", "图像", "压缩包", "快捷方式" }, SelectedIndex = 0, MinWidth = 100 };
     private readonly ComboBox _tag = new() { MinWidth = 90 };
     private readonly ComboBox _sort = new() { ItemsSource = new[] { "名称", "最新修改", "类型", "自定义顺序" }, SelectedIndex = 0, MinWidth = 90 };
-    private readonly WrapPanel _zones = new();
-    private readonly WrapPanel _tiles = new() { Orientation = Orientation.Horizontal };
-    private readonly TextBlock _status = Ui.Text("原始路径保持不变", "muted");
-    private readonly TextBlock _breadcrumb = Ui.Text("", "muted");
+    private readonly StackPanel _zones;
+    private readonly WrapPanel _tiles;
+    private readonly ScrollViewer _results;
+    private readonly TextBlock _status;
+    private readonly TextBlock _breadcrumb;
     private int _limit = 150;
     private bool _applyingSort;
-    private double _lastTileWidth = -1;
+    internal void FocusSearch()
+    {
+        _search.BringIntoView();
+        _search.Focus();
+        _search.SelectAll();
+    }
     public FileWidget(UiContext context, Guid? zoneId = null)
     {
         _context = context;
+        _profileId = context.Service.State.Document.ActiveProfileId;
+        _viewSaveTimer.Tick += async (_, _) => await context.Run(FlushAsync);
         _zone = _fixedZone = zoneId;
-        var tools = Ui.Row(Ui.Text(zoneId.HasValue ? "文件分区" : "文件工作区", "heading"), Ui.Button("＋ 分区", () => context.Run(() => FileDialogs.EditZone(context)), "ghost"),
-            Ui.Button("引用", () => context.Run(AddReferences), "ghost"), Ui.Button("刷新", () => context.Run(Refresh), "ghost"), Ui.Button("规则", () => context.Run(() => FileDialogs.Rules(context)), "ghost"), Ui.Button("分类预览", () => context.Run(() => FileDialogs.Preview(context)), "ghost"));
-        var filters = Ui.Row(_type, _tag, _sort, Ui.Button("上一级", () => context.Run(GoUp), "ghost"));
-        var top = Ui.Stack(tools, _zones, _search, filters, _breadcrumb);
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 10 };
-        root.Children.Add(top);
-        var scroll = Ui.Scroll(_tiles);
-        Grid.SetRow(scroll, 1);
-        root.Children.Add(scroll);
-        Grid.SetRow(_status, 2);
-        root.Children.Add(_status);
-        Content = root;
-        _search.TextChanged += (_, _) => { _limit = 150; RenderTiles(); };
-        _type.SelectionChanged += (_, _) => RenderTiles();
-        _tag.SelectionChanged += (_, _) => RenderTiles();
+        var surface = new DeskPilot.Desktop.Views.FileWorkspaceSurface();
+        Content = surface;
+        DataContext = _viewModel;
+        _search = surface.FindControl<TextBox>("FileSearch")!;
+        ToolTip.SetTip(_search, "Ctrl+F 搜索；↓ 选择首个可见结果；文件获得焦点后 Enter 打开");
+        _clearFilters = surface.FindControl<Button>("FileClearFilters")!;
+        _clearFilters.Click += (_, _) => ClearFilters();
+        _presentation = surface.FindControl<ComboBox>("PresentationMode")!;
+        _tools = surface.FindControl<Expander>("FileTools")!;
+        _compactTools = surface.FindControl<ToggleButton>("CompactFileTools")!;
+        _compactTools.IsCheckedChanged += (_, _) => _tools.IsExpanded = _compactTools.IsChecked == true;
+        _tools.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != Expander.IsExpandedProperty) return;
+            _compactTools.IsChecked = _tools.IsExpanded;
+            UpdateToolsVisibility();
+        };
+        _zones = surface.FindControl<StackPanel>("CategoryNavigation")!;
+        var categoryScroll = surface.FindControl<ScrollViewer>("CategoryScroll")!;
+        var previousCategory = surface.FindControl<Button>("PreviousCategory")!;
+        var nextCategory = surface.FindControl<Button>("NextCategory")!;
+        void UpdateCategoryControls()
+        {
+            previousCategory.IsEnabled = categoryScroll.Offset.X > 0.5;
+            nextCategory.IsEnabled = categoryScroll.Offset.X + categoryScroll.Viewport.Width < categoryScroll.Extent.Width - 0.5;
+        }
+        previousCategory.Click += (_, _) => categoryScroll.Offset = new Vector(Math.Max(0, categoryScroll.Offset.X - Math.Max(120, categoryScroll.Viewport.Width * 0.65)), 0);
+        nextCategory.Click += (_, _) => categoryScroll.Offset = new Vector(categoryScroll.Offset.X + Math.Max(120, categoryScroll.Viewport.Width * 0.65), 0);
+        categoryScroll.ScrollChanged += (_, _) => UpdateCategoryControls();
+        categoryScroll.SizeChanged += (_, _) => UpdateCategoryControls();
+        _fileLayout = surface.FindControl<Grid>("FileContentLayout")!;
+        _categoryRail = surface.FindControl<Border>("CategorySidebar")!;
+        _rowsArea = surface.FindControl<Grid>("FileRowsArea")!;
+        _activeCategory = surface.FindControl<TextBlock>("ActiveCategoryLabel")!;
+        _tiles = surface.FindControl<WrapPanel>("FileGroups")!;
+        _results = surface.FindControl<ScrollViewer>("FileResultsScroll")!;
+        _results.SizeChanged += (_, e) => { if (e.WidthChanged) ArrangeGroups(); };
+        _status = surface.FindControl<TextBlock>("FileStatus")!;
+        _breadcrumb = surface.FindControl<TextBlock>("FileBreadcrumb")!;
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Down || e.KeyModifiers != KeyModifiers.None) return;
+            // Apply the latest text before moving focus, even if TextChanged is still queued.
+            RenderTiles();
+            UpdateLayout();
+            var first = _tiles.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("file") && b.IsEffectivelyVisible);
+            if (first is null) return;
+            first.BringIntoView();
+            e.Handled = first.Focus();
+        };
+        SizeChanged += (_, _) =>
+        {
+            var compact=Bounds.Width < 560 || Bounds.Height < 520;
+            if (_compact == compact) return;
+            _compact=compact;
+            UpdateNavigation();
+        };
+        var commands = surface.FindControl<WrapPanel>("FileCommands")!;
+        foreach (var button in new[] { Ui.Button("＋ 分类", () => context.Run(() => FileDialogs.EditZone(context)), "ghost"), Ui.Button("引用文件", () => context.Run(AddReferences), "ghost"), Ui.Button("刷新", () => context.Run(RefreshAsync), "ghost"), Ui.Button("管理分类", () => context.Run(() => FileDialogs.ManageZones(context)), "ghost"), Ui.Button("分类规则", () => context.Run(() => FileDialogs.Rules(context)), "ghost"), Ui.Button("分类预览", () => context.Run(() => FileDialogs.Preview(context)), "ghost"), Ui.Button("浏览映射目录", () => context.Run(async () => { var folder = context.Service.State.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == _zone)?.FolderPath; if (folder is not null) await Browse(folder); else context.Report("请先选择已映射文件夹的分类。"); }), "ghost") }) commands.Children.Add(button);
+        var filters = surface.FindControl<WrapPanel>("FileFilters")!;
+        foreach (var control in new Control[] { _type, _tag, _sort, Ui.Button("上一级", () => context.Run(GoUp), "ghost") }) filters.Children.Add(control);
+        _presentation.SelectionChanged += (_, _) => { UpdateNavigation(); if (!_restoringView) { Render(); QueueSaveView(); } };
+        RestoreView();
+        _search.TextChanged += (_, _) => FiltersChanged();
+        _type.SelectionChanged += (_, _) => FiltersChanged();
+        _tag.SelectionChanged += (_, _) => FiltersChanged();
         _sort.SelectionChanged += async (_, _) =>
         {
             RenderTiles();
@@ -70,7 +153,6 @@ public sealed class FileWidget : UserControl
             if (options.Sort != sort)
                 await context.Run(() => context.Service.SaveZoneAsync(zone, options with { Sort = sort }));
         };
-        _tiles.SizeChanged += (_, _) => { var width = _tiles.Bounds.Width; if (Math.Abs(width - _lastTileWidth) < 1) return; _lastTileWidth = width; RenderTiles(); };
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, (_, e) => { e.DragEffects = (_zone.HasValue && (e.DataTransfer.TryGetFiles()?.Any() == true || e.DataTransfer.TryGetText()?.StartsWith("deskpilot:file:", StringComparison.Ordinal) == true)) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; });
         AddHandler(DragDrop.DropEvent, async (_, e) => { if (_zone is Guid zone) { e.Handled = true; await context.Run(() => Drop(e, zone)); } });
@@ -79,17 +161,23 @@ public sealed class FileWidget : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _context.Service.Changed += Changed;
+        _context.Service.ChangedDetailed += ServiceChanged;
         _context.Files.Refreshed += Changed;
+        _context.Files.RefreshStateChanged += LoadingChanged;
+        _viewModel.IsLoading=_context.Files.IsRefreshing;
     }
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _context.Service.Changed -= Changed;
+        _context.Service.ChangedDetailed -= ServiceChanged;
         _context.Files.Refreshed -= Changed;
+        _context.Files.RefreshStateChanged -= LoadingChanged;
+        _viewSaveTimer.Stop();
         base.OnDetachedFromVisualTree(e);
     }
     private void Changed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(Render);
-    private async Task Refresh()
+    private void LoadingChanged(object? sender,EventArgs e)=>Dispatcher.UIThread.Post(()=>_viewModel.IsLoading=_context.Files.IsRefreshing);
+    private void ServiceChanged(object? sender, WorkbenchChangedEventArgs e) { if(e.Includes(WorkbenchArea.Files)) Dispatcher.UIThread.Post(() => { RestoreView(); Render(); }); }
+    internal async Task RefreshAsync()
     {
         if (_browsePath is not null)
             await Browse(_browsePath);
@@ -100,53 +188,71 @@ public sealed class FileWidget : UserControl
     private void Render()
     {
         var s = _context.Service.State;
-        bool Visible(Guid id) => s.Zones.Any(z => z.Id == id && z.IsVisible) && s.ActiveProfile.Widgets.Any(w => w.ZoneId == id && w.IsVisible);
+        bool Visible(Guid id) => FileWorkspaceViewModel.IsVisible(s, id);
         if (!_fixedZone.HasValue && _zone is Guid selected && !Visible(selected))
         {
             _zone = null;
             _browseFiles = null;
             _browsePath = null;
         }
-        _zones.Children.Clear();
         if (_zone is Guid sortZone)
         {
             _applyingSort = true;
-            _sort.SelectedIndex = s.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == sortZone)?.Sort switch
+            try
             {
-                "modified" => 1,
-                "type" => 2,
-                "custom" => 3,
-                _ => 0
-            };
-            _applyingSort = false;
+                _sort.SelectedIndex = s.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == sortZone)?.Sort switch
+                {
+                    "modified" => 1,
+                    "type" => 2,
+                    "custom" => 3,
+                    _ => 0
+                };
+            }
+            finally { _applyingSort = false; }
         }
+        _zones.Children.Clear();
         if (!_fixedZone.HasValue)
         {
             _zones.Children.Add(ZoneButton("全部", null));
-            _zones.Children.Add(ZoneButton("未分区", null, true));
-            foreach (var id in s.ActiveProfile.ZoneIds)
-            {
-                var zone = s.Zones.FirstOrDefault(z => z.Id == id);
-                if (zone is null || !Visible(id))
-                    continue;
+            // Empty categories remain reachable as drop targets and folder-mapping entry points.
+            foreach (var zone in FileWorkspaceViewModel.VisibleZones(s))
                 _zones.Children.Add(ZoneButton(zone.Name, zone.Id));
-            }
-            _zones.Children.Add(Ui.Button("管理分区", () => _context.Run(() => FileDialogs.ManageZones(_context)), "ghost"));
+            if (_ungrouped || _context.Files.Files.Any(f => f.ZoneId is null))
+                _zones.Children.Add(ZoneButton("尚未归类", null, true));
         }
-        var currentTag = _tag.SelectedItem as string;
+        var currentTag = _viewModel.View.Tag ?? _tag.SelectedItem as string;
         var tags = new[] { "全部标签" }.Concat(s.Document.FileLabels.SelectMany(f => f.Tags).Distinct().Order()).ToArray();
         if (_tag.ItemsSource is not string[] prior || !prior.SequenceEqual(tags))
         {
+            _restoringView = true;
             _tag.ItemsSource = tags;
             _tag.SelectedItem = tags.Contains(currentTag) ? currentTag : tags[0];
+            _restoringView = false;
         }
-        _breadcrumb.Text = _browsePath ?? (_zone is Guid zid ? s.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == zid)?.FolderPath ?? "视觉分区 · 拖拽文件只改变归属" : "桌面与已映射目录 · 双击打开原始位置");
+        UpdateNavigation();
+        _activeCategory.Text = _browsePath is not null ? Path.GetFileName(_browsePath.TrimEnd(Path.DirectorySeparatorChar)) : _zone is Guid active ? s.Zones.FirstOrDefault(z => z.Id == active)?.Name ?? "分类文件" : _ungrouped ? "尚未归类" : "全部文件";
+        _breadcrumb.Text = _browsePath ?? (_zone is Guid zid ? s.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == zid)?.FolderPath ?? "视觉分区 · 拖拽文件只改变归属" : "桌面与已映射目录 · 双击打开文件或浏览文件夹");
         RenderTiles();
     }
     private Button ZoneButton(string name, Guid? zone, bool ungrouped = false)
     {
-        var button = Ui.Action(name, () => { _zone = zone; _ungrouped = ungrouped; _browsePath = null; _browseFiles = null; _limit = 150; Render(); }, _zone == zone && _ungrouped == ungrouped ? "primary" : "ghost");
-        button.Margin = new Thickness(0, 0, 5, 6);
+        var visible = _viewModel.Filter(_context.Service.State, _context.Files.Files, zone, ungrouped, "", "全部类型", null);
+        var selected = _zone == zone && _ungrouped == ungrouped;
+        var button = Ui.Action("", () => { _zone = zone; _ungrouped = ungrouped; _browseFiles = null; _browsePath = null; _limit = 150; QueueSaveView(); Render(); }, "categoryKey");
+        if (selected) button.Classes.Add("active");
+        button.Tag = zone.HasValue ? zone.Value : ungrouped ? "unassigned" : "all";
+        Avalonia.Automation.AutomationProperties.SetName(button, name);
+        ToolTip.SetTip(button, name + " · " + visible.Length + " 项");
+        var caption = Ui.Text(name);
+        caption.MaxLines = 1;
+        caption.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        var count = Ui.Text(visible.Length.ToString(), "muted");
+        count.VerticalAlignment = VerticalAlignment.Center;
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto"), ColumnSpacing = 10 };
+        content.Children.Add(caption); Grid.SetColumn(count, 1); content.Children.Add(count);
+        button.Content = content;
+        button.Margin = new Thickness(0, 0, 6, 0);
         if (zone is Guid id)
         {
             DragDrop.SetAllowDrop(button, true);
@@ -170,61 +276,152 @@ public sealed class FileWidget : UserControl
         await _context.Files.RefreshAsync();
         _context.Report("已更新视觉分区，原始文件位置未改变。");
     }
+    private void UpdateNavigation()
+    {
+        UpdateToolsVisibility();
+        // A horizontal StackPanel measures its content naturally, including late-applied styles.
+        // The scroll host owns overflow; categories never wrap or use cached text measurements.
+        _categoryRail.IsVisible = !_fixedZone.HasValue;
+        _fileLayout.RowDefinitions = new RowDefinitions(_fixedZone.HasValue ? "0,*" : "Auto,*");
+        Grid.SetRow(_rowsArea, 1);
+        ArrangeGroups();
+    }
+    private void UpdateToolsVisibility()
+    {
+        _compactTools.IsVisible = true;
+        _tools.Classes.Add("compactFileTools");
+        _tools.IsVisible = _tools.IsExpanded;
+    }
+    private void FiltersChanged()
+    {
+        if (_restoringView) return;
+        _limit = 150;
+        RenderTiles();
+        QueueSaveView();
+    }
+    private void ClearFilters()
+    {
+        _restoringView = true;
+        try { _search.Text = ""; _type.SelectedIndex = 0; _tag.SelectedIndex = 0; }
+        finally { _restoringView = false; }
+        FiltersChanged();
+    }
     private void RenderTiles()
     {
         RenderCount++;
         var state = _context.Service.State;
-        var members = state.Memberships.Where(m => state.ActiveProfile.ZoneIds.Contains(m.ZoneId)).ToDictionary(m => m.FilePath, m => m.ZoneId);
-        var files = (_browseFiles ?? _context.Files.Files).Select(f => members.TryGetValue(f.Entry.Path, out var zid) ? f with { ZoneId = zid } : f);
-        files = files.Where(f => f.ZoneId is not Guid id || (state.Zones.Any(z => z.Id == id && z.IsVisible) && state.ActiveProfile.Widgets.Any(w => w.ZoneId == id && w.IsVisible)));
-        if (_browseFiles is null)
-        {
-            if (_zone.HasValue)
-                files = files.Where(f => f.ZoneId == _zone);
-            else if (_ungrouped)
-                files = files.Where(f => f.ZoneId is null);
-        }
         var query = (_search.Text ?? "").Trim();
         var tag = _tag.SelectedIndex > 0 ? _tag.SelectedItem as string : null;
-        files = files.Where(f => FileWorkspaceService.MatchesType(f.Entry, _type.SelectedItem as string ?? "") && (tag is null || f.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) &&
-            (query.Length == 0 || f.Entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || f.Entry.Path.Value.Contains(query, StringComparison.OrdinalIgnoreCase) || f.Tags.Any(t => t.Contains(query, StringComparison.OrdinalIgnoreCase))));
-        files = _sort.SelectedIndex switch
-        {
-            1 => files.OrderByDescending(f => f.Entry.LastModifiedAt),
-            2 => files.OrderBy(f => Path.GetExtension(f.Entry.Name)).ThenBy(f => f.Entry.Name),
-            3 => files.OrderBy(f => state.Memberships.FirstOrDefault(m => m.FilePath == f.Entry.Path)?.X ?? double.MaxValue).ThenBy(f => f.Entry.Name),
-            _ => files.OrderBy(f => f.Entry.Kind != FileSystemEntryKind.Directory).ThenBy(f => f.Entry.Name, StringComparer.CurrentCultureIgnoreCase)
-        };
-        var filtered = files.ToArray();
+        var filtered = _viewModel.Filter(state, _browseFiles ?? _context.Files.Files, _browseFiles is null ? _zone : null, _ungrouped, query, _type.SelectedItem as string ?? "", tag);
+        var sort = _sort.SelectedIndex switch { 1 => "modified", 2 => "type", 3 => "custom", _ => "name" };
+        var focusedPath = _tiles.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains("file") && b.IsFocused)?.Tag;
         _tiles.Children.Clear();
-        var width = _tiles.Bounds.Width;
-        var desired = _zone is Guid zoneId ? state.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == zoneId)?.Columns ?? 3 : 3;
-        var columns = Math.Clamp((int)(width / 185), 1, desired);
-        var tileWidth = Math.Max(150, (Math.Max(width, 180) - columns * 10) / columns);
+        if (_presentation.SelectedIndex == 0 && _zone is null && _browseFiles is null && !_ungrouped)
+        {
+            foreach (var zone in FileWorkspaceViewModel.VisibleZones(state))
+            {
+                var items = filtered.Where(f=>f.ZoneId==zone.Id).ToArray();
+                var option=state.Document.ZoneOptions.FirstOrDefault(o=>o.ZoneId==zone.Id);
+                var content = PopulateTiles(new WrapPanel { Orientation = Orientation.Horizontal },
+                    FileWorkspaceViewModel.Sort(state, items, option?.Sort ?? sort), zone.Id);
+                var group = new FileGroupCard(zone.Name, items.Length, content,
+                    !(_viewModel.View.CollapsedZoneIds?.Contains(zone.Id) ?? false)) { Tag = zone.Id };
+                group.Expander.Tag = zone.Id;
+                // Save intent immediately, without waiting for the expand animation.
+                group.Expander.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) SaveCollapsed(zone.Id, !group.Expander.IsExpanded); };
+                DragDrop.SetAllowDrop(group,true);
+                group.AddHandler(DragDrop.DragOverEvent,(_,e)=>{e.DragEffects=DragDropEffects.Link;e.Handled=true;});
+                group.AddHandler(DragDrop.DropEvent,async(_,e)=>{e.Handled=true;await _context.Run(()=>Drop(e,zone.Id));});
+                _tiles.Children.Add(group);
+            }
+            var unassigned = filtered.Where(f => f.ZoneId is null).ToArray();
+            if (unassigned.Length > 0)
+            {
+                var content = PopulateTiles(new WrapPanel { Orientation = Orientation.Horizontal },
+                    FileWorkspaceViewModel.Sort(state, unassigned, sort), null);
+                var group = new FileGroupCard("尚未归类", unassigned.Length, content, true);
+                _tiles.Children.Add(group);
+            }
+        }
+        else
+        {
+            var content = PopulateTiles(new WrapPanel { Orientation = Orientation.Horizontal },
+                FileWorkspaceViewModel.Sort(state, filtered, sort), _zone);
+            _tiles.Children.Add(content);
+        }
+        if (filtered.Length == 0 && !_tiles.Children.OfType<FileGroupCard>().Any())
+            _tiles.Children.Add(Ui.Text("没有匹配的文件。可调整筛选，或引用文件、映射原目录。", "muted"));
+        ArrangeGroups();
+        _status.Text = $"{filtered.Length} 项" + (_context.Files.Warnings.Length > 0 ? $"，{_context.Files.Warnings.Length} 个读取提示" : "");
+        SummaryChanged?.Invoke(this, EventArgs.Empty);
+        _clearFilters.IsVisible = query.Length > 0 || _type.SelectedIndex > 0 || _tag.SelectedIndex > 0;
+        ToolTip.SetTip(_status, "分类只改变视觉归属，原始文件位置不变。\n尚未归类：当前没有视觉归属；未分类：默认规则为未知文件保留的分类。" + Environment.NewLine + string.Join(Environment.NewLine,_context.Files.Warnings));
+        if (focusedPath is NormalizedPath path)
+        {
+            UpdateLayout();
+            var replacement = _tiles.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible && b.Tag is NormalizedPath candidate && candidate == path);
+            replacement?.Focus();
+        }
+    }
+    private void ArrangeGroups()
+    {
+        // Resize existing controls only; shell icons and focus survive viewport changes.
+        var available = Math.Max(1, _results.Bounds.Width - 16);
+        if (_results.Bounds.Width <= 0) return;
+        _tiles.Width = available;
+        var columns = Math.Clamp((int)(available / 350), 1, 3);
+        foreach (var child in _tiles.Children)
+        {
+            child.Width = child is FileGroupCard ? Math.Max(1, Math.Floor(available / columns) - 10) : available;
+            child.Margin = child is FileGroupCard ? new Thickness(0, 0, 10, 10) : new Thickness(0);
+        }
+    }
+    private Border PopulateTiles(WrapPanel target, DisplayFile[] filtered, Guid? targetZone)
+    {
+        var host = new Border { Child = target, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = filtered.Length == 0 ? 38 : 116 };
+        target.Orientation = Orientation.Horizontal;
+        target.HorizontalAlignment = HorizontalAlignment.Stretch;
+        target.Bind(WidthProperty, new Avalonia.Data.Binding("Bounds.Width") { Source = host });
+        void ArrangeCards()
+        {
+            var width = target.Bounds.Width;
+            if (width <= 0) return;
+            var columns = Math.Max(1, (int)(width / 144));
+            foreach (var card in target.Children.OfType<Button>())
+                card.Width = Math.Max(1, Math.Min(160, Math.Floor(width / columns) - 6));
+        }
+        target.SizeChanged += (_, e) => { if (e.WidthChanged) ArrangeCards(); };
+        if (filtered.Length == 0)
+            target.Children.Add(Ui.Text("暂无文件 · 可拖入文件或映射原目录", "muted"));
         foreach (var file in filtered.Take(_limit))
         {
-            var title = Ui.Text(file.Entry.Name);
-            title.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
-            title.MaxLines = 2;
-            title.MaxWidth = tileWidth - 68;
-            var subtitle = file.IsAvailable ? file.Entry.Kind == FileSystemEntryKind.Directory ? "原始文件夹" : FormatSize(file.Entry.SizeBytes) : "路径当前不可用";
-            if (file.Tags.Length > 0)
-                subtitle += " · " + string.Join(' ', file.Tags.Select(t => "#" + t));
-            var label = Ui.Stack(title, Ui.Text(subtitle, "muted"));
-            var content = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 9 };
-            content.Children.Add(new ShellImage(_context, file.Entry.Path.Value));
-            Grid.SetColumn(label, 1);
-            content.Children.Add(label);
+            var subtitle = file.IsAvailable ? file.Entry.Kind == FileSystemEntryKind.Directory ? "文件夹" : FileWorkspaceViewModel.IsShortcut(file.Entry) ? "快捷方式" : FormatSize(file.Entry.SizeBytes) : "路径不可用";
+            if (file.IsAvailable && file.Entry.LastModifiedAt is { } modified)
+                subtitle += " · " + modified.ToLocalTime().ToString("MM-dd HH:mm");
+            if (file.Tags.Length > 0) subtitle += " · " + string.Join(' ', file.Tags.Select(t => "#" + t));
+            var content = new FileItemCard(FileWorkspaceViewModel.DisplayName(file.Entry), subtitle,
+                new ShellImage(_context, file.Entry.Path.Value));
             var button = Ui.Action("", () => _context.Report(file.Entry.Path.Value), "file");
             button.Content = content;
-            button.Width = tileWidth;
-            button.MinHeight = 72;
-            button.Margin = new Thickness(0, 0, 8, 8);
+            button.Tag = file.Entry.Path;
+            Avalonia.Automation.AutomationProperties.SetName(button, FileWorkspaceViewModel.DisplayName(file.Entry));
+            button.AddHandler(InputElement.KeyDownEvent, async (_, e) =>
+            {
+                if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None) return;
+                e.Handled = true;
+                await _context.Run(() => Open(file));
+            }, RoutingStrategies.Tunnel);
+            button.Classes.Add("fileCard");
+            button.Width = 106;
+            button.MinHeight = 112;
+            button.Padding = new Thickness(6, 8);
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Margin = new Thickness(0, 0, 6, 6);
             button.Opacity = file.IsAvailable ? 1 : 0.55;
             ToolTip.SetTip(button, file.Entry.Path.Value + (file.IsAvailable ? "" : "\n原始路径当前不可用，映射仍保留"));
             button.DoubleTapped += async (_, e) => { e.Handled = true; await _context.Run(() => Open(file)); };
             DragSupport.Enable(button, () => "deskpilot:file:" + file.Entry.Path.Value);
-            if (_zone is Guid orderZone && _browseFiles is null)
+            if (targetZone is Guid orderZone && _browseFiles is null)
             {
                 DragDrop.SetAllowDrop(button, true);
                 button.AddHandler(DragDrop.DragOverEvent, (_, e) => { if(e.DataTransfer.TryGetText()?.StartsWith("deskpilot:file:", StringComparison.Ordinal) == true) { e.DragEffects = DragDropEffects.Link; e.Handled = true; } });
@@ -244,14 +441,75 @@ public sealed class FileWidget : UserControl
                 });
             }
             button.ContextMenu = BuildFileMenu(file);
-            _tiles.Children.Add(button);
+            target.Children.Add(button);
         }
-        if (filtered.Length == 0)
-            _tiles.Children.Add(Ui.Text("这里还没有匹配的文件。选择分区后拖入文件，或映射原始文件夹。", "muted"));
         if (filtered.Length > _limit)
-            _tiles.Children.Add(Ui.Action("加载更多", () => { _limit += 150; RenderTiles(); }));
-        _status.Text = $"{filtered.Length} 项 · 仅保存路径引用" + (_context.Files.Warnings.Length > 0 ? $" · {_context.Files.Warnings.Length} 个目录读取提示" : "");
-        ToolTip.SetTip(_status, string.Join(Environment.NewLine, _context.Files.Warnings));
+            target.Children.Add(Ui.Action($"再显示 {Math.Min(150, filtered.Length - _limit)} 项（共 {filtered.Length} 项）", () => { _limit += 150; RenderTiles(); }, "ghost"));
+        return host;
+    }
+    private void RestoreView()
+    {
+        if(_fixedZone.HasValue || _pendingView is not null) return;
+        var view=_context.Service.State.ActiveProfile.FileView ?? new();
+        if(ReferenceEquals(view,_viewModel.View)) return;
+        _restoringView=true;
+        _viewModel.Restore(view);
+        _presentation.SelectedIndex=view.Mode=="tabs"?1:0;
+        _zone=view.SelectedZoneId;
+        _ungrouped=view.UnassignedOnly;
+        _search.Text=view.Search;
+        _type.SelectedItem=view.Type;
+        if (_tag.ItemsSource is string[] tags) _tag.SelectedItem = tags.Contains(view.Tag) ? view.Tag : tags.First();
+        _restoringView=false;
+    }
+    private void QueueSaveView()
+    {
+        if(_restoringView || _fixedZone.HasValue) return;
+        var view=CaptureView();
+        if (view == _context.Service.State.ActiveProfile.FileView) return;
+        _viewModel.Restore(view);
+        _pendingView = view;
+        _viewSaveTimer.Stop(); _viewSaveTimer.Start();
+    }
+    public async Task FlushAsync()
+    {
+        await _flushGate.WaitAsync();
+        try
+        {
+            _viewSaveTimer.Stop();
+            if (_fixedZone.HasValue || _restoringView) return;
+            // A state change from Settings may precede the queued RestoreView callback.
+            // Only a local editing intent may overwrite persisted state; unchanged controls
+            // must first adopt the new external view. The comparison also preserves text
+            // edits whose deferred TextChanged event has not run yet.
+            if (_pendingView is null && CaptureView() == _viewModel.View)
+            {
+                RestoreView();
+                return;
+            }
+            while (true)
+            {
+                var profile = _context.Service.State.Document.Profiles.FirstOrDefault(p => p.Id == _profileId);
+                if (profile is null) { _pendingView = null; return; }
+                // Read controls again after every write: text notifications may still be queued,
+                // and another edit may arrive while persistence is awaiting I/O.
+                var current = CaptureView();
+                if (current == profile.FileView) { _pendingView = null; return; }
+                _pendingView = current;
+                _viewModel.Restore(current);
+                await _context.Service.SaveFileViewAsync(_profileId, current);
+                _viewSaveTimer.Stop();
+            }
+        }
+        finally { _flushGate.Release(); }
+    }
+    private FileViewState CaptureView() => _viewModel.View with { Mode=_presentation.SelectedIndex==1?"tabs":"grouped",SelectedZoneId=_zone,Search=_search.Text??"",Type=_type.SelectedItem as string??"全部类型",Tag=_tag.SelectedIndex>0?_tag.SelectedItem as string:null,UnassignedOnly=_ungrouped };
+    private void SaveCollapsed(Guid zone,bool collapsed)
+    {
+        if ((_viewModel.View.CollapsedZoneIds?.Contains(zone) ?? false) == collapsed) return;
+        var ids=(_viewModel.View.CollapsedZoneIds??[]).Where(id=>id!=zone).ToList(); if(collapsed)ids.Add(zone);
+        _viewModel.Restore(_viewModel.View with { CollapsedZoneIds=ids.ToArray() });
+        QueueSaveView();
     }
     private ContextMenu BuildFileMenu(DisplayFile file)
     {

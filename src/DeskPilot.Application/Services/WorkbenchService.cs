@@ -11,19 +11,20 @@ public sealed record TaskDraft(string Title, string? Notes = null, Guid? ListId 
 public sealed partial class WorkbenchService(IWorkbenchRepository repository, IClock clock) : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _reminderGate = new(1, 1);
     public WorkbenchState State { get; private set; } = WorkbenchState.Empty;
     public event EventHandler? Changed;
+    public event EventHandler<WorkbenchChangedEventArgs>? ChangedDetailed;
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         State = await Task.Run(() => repository.LoadAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+        State = GlobalFileMigration.Upgrade(State, clock.UtcNow);
         if (State.Document.Profiles.Length == 0)
         {
             var zones = State.Zones.ToList();
             var profiles = new List<WorkspaceProfile>();
             foreach (var name in new[] { "工作", "日常", "专注" })
             {
-                var profileZones = new[] { "文档", "图像", "收纳" }.Select((z, i) => DesktopZone.Create(name + " · " + z, i, clock.UtcNow)).ToArray();
-                zones.AddRange(profileZones);
                 var widgets = new List<WidgetState>
                 {
                     new(Guid.NewGuid(), WidgetKind.Todo, 60, 60, 380, 360),
@@ -31,8 +32,10 @@ public sealed partial class WorkbenchService(IWorkbenchRepository repository, IC
                     new(Guid.NewGuid(), WidgetKind.Notes, 920, 80, 340, 380),
                     new(Guid.NewGuid(), WidgetKind.AppDock, 400, 790, 640, 140)
                 };
-                widgets.AddRange(profileZones.Select((z, i) => new WidgetState(Guid.NewGuid(), WidgetKind.FileBrowser, 60 + i * 410, 450, 380, 300, name != "专注", ZoneId: z.Id)));
-                profiles.Add(new(Guid.NewGuid(), name, WorkspaceMode.Unified, "dark", 0.95, widgets.ToArray(), profileZones.Select(z => z.Id).Concat(name == "工作" ? State.Zones.Select(z => z.Id) : []).ToArray()));
+                widgets.Add(new WidgetState(Guid.NewGuid(), WidgetKind.FileBrowser, 460, 100, 760, 620));
+                profiles.Add(new(Guid.NewGuid(), name, WorkspaceMode.Unified, "dark", 0.95,
+                    widgets.Select(w => w with { Layer = WindowLayer.DesktopEmbedded, IsLocked = true }).ToArray(),
+                    zones.Select(z => z.Id).ToArray(), FileView: new()));
             }
             var doc = State.Document with
             {
@@ -53,6 +56,7 @@ public sealed partial class WorkbenchService(IWorkbenchRepository repository, IC
     private async Task UpdateAsync(Func<WorkbenchState, WorkbenchState> update, CancellationToken cancellationToken = default)
     {
         var changed = false;
+        var areas = WorkbenchArea.None;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -61,12 +65,16 @@ public sealed partial class WorkbenchService(IWorkbenchRepository repository, IC
                 return;
             next.Validate();
             await Task.Run(() => repository.SaveAsync(next, cancellationToken), cancellationToken).ConfigureAwait(false);
+            areas = WorkbenchChanges.Between(State, next);
             State = next;
             changed = true;
         }
         finally { _gate.Release(); }
         if (changed)
+        {
+            ChangedDetailed?.Invoke(this, new(areas));
             Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public async Task<Guid> SaveTaskAsync(TaskDraft draft, Guid? id = null, CancellationToken cancellationToken = default)
@@ -132,15 +140,8 @@ public sealed partial class WorkbenchService(IWorkbenchRepository repository, IC
                         RecurrenceAnchor = anchor
                     };
                 }
-                else if (!completed && detail.NextTaskId is Guid nextId && tasks.Any(t => t.Id == nextId && !t.IsCompleted))
-                {
-                    tasks.RemoveAll(t => t.Id == nextId);
-                    details.RemoveAll(d => d.TaskId == nextId);
-                    detail = detail with
-                    {
-                        NextTaskId = null
-                    };
-                }
+                // Reopening changes this occurrence only. A successor may already contain user
+                // edits, and retaining NextTaskId prevents a second successor on recompletion.
                 details.RemoveAll(d => d.TaskId == detail.TaskId);
                 details.Add(detail);
             }
@@ -158,35 +159,49 @@ public sealed partial class WorkbenchService(IWorkbenchRepository repository, IC
         }, cancellationToken);
     }
 
+    public async Task DeliverRemindersAsync(Func<int, CancellationToken, Task> notify, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(notify);
+        await _reminderGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var due = PendingReminders(State);
+            if (due.Length == 0) return;
+            // Request first, persist acknowledgement second. A crash between these steps
+            // may repeat a request, but a failed request must not silently lose a reminder.
+            await notify(due.Length, cancellationToken).ConfigureAwait(false);
+            await UpdateAsync(s => AcknowledgeReminders(s, due), cancellationToken).ConfigureAwait(false);
+        }
+        finally { _reminderGate.Release(); }
+    }
+
     public async Task<TaskItem[]> ClaimRemindersAsync(CancellationToken cancellationToken = default)
     {
         TaskItem[] claimed = [];
         await UpdateAsync(s =>
         {
-            if (!s.Document.RemindersEnabled)
-                return s;
-            claimed = s.Tasks.Where(t => !t.IsCompleted && t.ReminderAt <= clock.UtcNow && t.ReminderAt.HasValue &&
-                s.Document.TaskDetails.FirstOrDefault(d => d.TaskId == t.Id)?.LastRemindedFor != t.ReminderAt).ToArray();
-            if (claimed.Length == 0)
-                return s;
-            var details = s.Document.TaskDetails;
-            foreach (var task in claimed)
-            {
-                var detail = details.FirstOrDefault(d => d.TaskId == task.Id) ?? new(task.Id, [], []);
-                details = Upsert(details, detail with
-                {
-                    LastRemindedFor = task.ReminderAt
-                }, d => d.TaskId);
-            }
-            return s with
-            {
-                Document = s.Document with
-                {
-                    TaskDetails = details
-                }
-            };
+            claimed = PendingReminders(s);
+            return AcknowledgeReminders(s, claimed);
         }, cancellationToken).ConfigureAwait(false);
         return claimed;
+    }
+
+    private TaskItem[] PendingReminders(WorkbenchState state) => !state.Document.RemindersEnabled ? [] :
+        state.Tasks.Where(t => !t.IsCompleted && t.ReminderAt.HasValue && t.ReminderAt <= clock.UtcNow &&
+            state.Document.TaskDetails.FirstOrDefault(d => d.TaskId == t.Id)?.LastRemindedFor != t.ReminderAt).ToArray();
+
+    private static WorkbenchState AcknowledgeReminders(WorkbenchState state, TaskItem[] sent)
+    {
+        var details = state.Document.TaskDetails;
+        foreach (var reminder in sent)
+        {
+            var current = state.Tasks.FirstOrDefault(t => t.Id == reminder.Id);
+            if (current is null || current.IsCompleted || current.ReminderAt != reminder.ReminderAt) continue;
+            var detail = details.FirstOrDefault(d => d.TaskId == current.Id) ?? new(current.Id, [], []);
+            if (detail.LastRemindedFor == reminder.ReminderAt) continue;
+            details = Upsert(details, detail with { LastRemindedFor = reminder.ReminderAt }, d => d.TaskId);
+        }
+        return ReferenceEquals(details, state.Document.TaskDetails) ? state : state with { Document = state.Document with { TaskDetails = details } };
     }
 
     public Task SetModeAsync(WorkspaceMode mode, CancellationToken cancellationToken = default) => UpdateAsync(s =>
@@ -208,5 +223,5 @@ public sealed partial class WorkbenchService(IWorkbenchRepository repository, IC
         return result;
     }
     private static string[] CleanTags(IEnumerable<string> tags) => tags.Select(t => t.Trim().TrimStart('#')).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    public void Dispose() => _gate.Dispose();
+    public void Dispose() { _gate.Dispose(); _reminderGate.Dispose(); }
 }

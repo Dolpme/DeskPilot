@@ -65,10 +65,10 @@ public sealed partial class WorkbenchService
             Document = s.Document with
             {
                 ZoneOptions = [.. s.Document.ZoneOptions, new(zone.Id, path)],
-                Profiles = s.Document.Profiles.Select(p => p.Id != s.Document.ActiveProfileId ? p : p with
+                Profiles = s.Document.Profiles.Select(p => p with
                 {
                     ZoneIds = [.. p.ZoneIds, zone.Id],
-                    Widgets = [.. p.Widgets, new(Guid.NewGuid(), WidgetKind.FileBrowser, 100, 100, 420, 360, ZoneId: zone.Id)]
+                    Widgets = p.Widgets
                 }).ToArray()
             }
         }, cancellationToken).ConfigureAwait(false);
@@ -91,16 +91,26 @@ public sealed partial class WorkbenchService
             }
         };
     }, cancellationToken);
-    public Task DeleteZoneAsync(Guid id, CancellationToken cancellationToken = default) => UpdateAsync(s => s with
+    public Task DeleteZoneAsync(Guid id, CancellationToken cancellationToken = default) => DeleteZoneAsync(id, null, cancellationToken);
+    public Task DeleteZoneAsync(Guid id, Guid? reassignToZoneId, CancellationToken cancellationToken = default) => UpdateAsync(s =>
     {
-        Zones = s.Zones.Where(z => z.Id != id).ToArray(),
-        Memberships = s.Memberships.Where(m => m.ZoneId != id).ToArray(),
-        Rules = s.Rules.Where(r => r.TargetZoneId != id).ToArray(),
-        Document = s.Document with
+        if (s.Zones.All(z => z.Id != id)) return s;
+        if (reassignToZoneId is Guid target && (target == id || s.Zones.All(z => z.Id != target)))
+            throw new ArgumentException("请选择仍然存在的其他分区。");
+        var affected = s.Memberships.Where(m => m.ZoneId == id).ToArray();
+        return s with
         {
-            ZoneOptions = s.Document.ZoneOptions.Where(o => o.ZoneId != id).ToArray(),
-            Profiles = s.Document.Profiles.Select(p => p with { ZoneIds = p.ZoneIds.Where(z => z != id).ToArray(), Widgets = p.Widgets.Where(w => w.ZoneId != id).ToArray() }).ToArray()
-        }
+            Zones = s.Zones.Where(z => z.Id != id).ToArray(),
+            Memberships = s.Memberships.Where(m => m.ZoneId != id).Concat(reassignToZoneId is Guid destination
+                ? affected.Select(m => m with { ZoneId = destination, Source = AssignmentSource.Manual, UpdatedAt = clock.UtcNow }) : []).ToArray(),
+            Rules = s.Rules.Where(r => r.TargetZoneId != id).ToArray(),
+            Document = s.Document with
+            {
+                ReferencedFiles = RememberFiles(s.Document.ReferencedFiles, affected.Select(m => m.FilePath)),
+                ZoneOptions = s.Document.ZoneOptions.Where(o => o.ZoneId != id).ToArray(),
+                Profiles = s.Document.Profiles.Select(p => p with { ZoneIds = p.ZoneIds.Where(z => z != id).ToArray(), Widgets = p.Widgets.Where(w => w.ZoneId != id).ToArray() }).ToArray()
+            }
+        };
     }, cancellationToken);
     public Task AssignFilesAsync(IEnumerable<string> paths, Guid zoneId, CancellationToken cancellationToken = default)
     {
@@ -112,7 +122,8 @@ public sealed partial class WorkbenchService
             var members = s.Memberships.Where(m => !normalized.Contains(m.FilePath)).Concat(normalized.Select(path => VisualMembership.Create(path.Value, zoneId, 0, 0, AssignmentSource.Manual, clock.UtcNow))).ToArray();
             return s with
             {
-                Memberships = members
+                Memberships = members,
+                Document = s.Document with { ReferencedFiles = RememberFiles(s.Document.ReferencedFiles, normalized) }
             };
         }, cancellationToken);
     }
@@ -122,14 +133,18 @@ public sealed partial class WorkbenchService
         var order = paths.Select(NormalizedPath.From).Distinct().ToArray();
         return UpdateAsync(s =>
         {
-            if (!s.ActiveProfile.ZoneIds.Contains(zoneId))
-                throw new ArgumentException("分区不属于当前工作空间。");
+            if (!s.Zones.Any(z => z.Id == zoneId))
+                throw new ArgumentException("分类已不存在。");
             var selected = order.ToHashSet();
             var options = s.Document.ZoneOptions.FirstOrDefault(o => o.ZoneId == zoneId) ?? new(zoneId);
             return s with
             {
                 Memberships = s.Memberships.Where(m => !selected.Contains(m.FilePath)).Concat(order.Select((p, i) => VisualMembership.Create(p.Value, zoneId, i, 0, AssignmentSource.Manual, clock.UtcNow))).ToArray(),
-                Document = s.Document with { ZoneOptions = Upsert(s.Document.ZoneOptions, options with { Sort = "custom" }, o => o.ZoneId) }
+                Document = s.Document with
+                {
+                    ZoneOptions = Upsert(s.Document.ZoneOptions, options with { Sort = "custom" }, o => o.ZoneId),
+                    ReferencedFiles = RememberFiles(s.Document.ReferencedFiles, order)
+                }
             };
         }, cancellationToken);
     }
@@ -141,11 +156,13 @@ public sealed partial class WorkbenchService
                 FileLabels = s.Document.FileLabels.Where(f => NormalizedPath.From(f.Path) != NormalizedPath.From(path)).Append(new(NormalizedPath.From(path).Value, CleanTags(tags))).ToArray()
             }
         }, cancellationToken);
+    private static string[] RememberFiles(IEnumerable<string> existing, IEnumerable<NormalizedPath> added) =>
+        existing.Select(NormalizedPath.From).Concat(added).Distinct().Select(path => path.Value).ToArray();
     // Computed memberships are a cache of the ordered rule set, not independent assignments.
     public Task SaveRuleAsync(ClassificationRule rule, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Rules = Upsert(s.Rules, rule, r => r.Id), Memberships = s.Memberships.Where(m => m.Source == AssignmentSource.Manual).ToArray() }, cancellationToken);
     public Task DeleteRuleAsync(Guid id, CancellationToken cancellationToken = default) => UpdateAsync(s => s with { Rules = s.Rules.Where(r => r.Id != id).ToArray(), Memberships = s.Memberships.Where(m => m.Source == AssignmentSource.Manual).ToArray() }, cancellationToken);
     public IReadOnlyList<ClassificationPreviewItem> PreviewClassification(IEnumerable<FileEntry> entries) =>
-        ClassificationEvaluator.Preview(entries, State.Zones.Where(z => State.ActiveProfile.ZoneIds.Contains(z.Id)), State.Rules, State.Memberships);
+        ClassificationEvaluator.Preview(entries, State.Zones, State.Rules, State.Memberships);
     public Task ApplyClassificationAsync(IEnumerable<FileEntry> entries, CancellationToken cancellationToken = default, Guid? expectedProfileId = null)
     {
         var snapshot = entries.ToArray();
@@ -153,15 +170,21 @@ public sealed partial class WorkbenchService
         {
             if (expectedProfileId.HasValue && s.Document.ActiveProfileId != expectedProfileId)
                 return s;
-            var proposals = ClassificationEvaluator.Preview(snapshot, s.Zones.Where(z => s.ActiveProfile.ZoneIds.Contains(z.Id)), s.Rules, s.Memberships).Where(p => p.Disposition == ClassificationDisposition.Proposed).ToArray();
+            var proposals = ClassificationEvaluator.Preview(snapshot, s.Zones, s.Rules, s.Memberships).Where(p => p.Disposition == ClassificationDisposition.Proposed).ToArray();
             var evaluatedPaths = snapshot.Select(e => e.Path).ToHashSet();
-            var retained = s.Memberships.Where(m => m.Source == AssignmentSource.Manual || !s.ActiveProfile.ZoneIds.Contains(m.ZoneId) || !evaluatedPaths.Contains(m.FilePath)).ToArray();
+            var retained = s.Memberships.Where(m => m.Source == AssignmentSource.Manual || !evaluatedPaths.Contains(m.FilePath)).ToArray();
             if (proposals.Length == 0 && retained.Length == s.Memberships.Length)
                 return s;
             var paths = proposals.Select(p => p.Entry.Path).ToHashSet();
+            var previous = s.Memberships.ToDictionary(m => m.FilePath);
+            var computed = proposals.Select(p => previous.TryGetValue(p.Entry.Path, out var old) && old.Source == AssignmentSource.ClassificationRule && old.ZoneId == p.TargetZoneId
+                ? old : VisualMembership.Create(p.Entry.Path.Value, p.TargetZoneId!.Value, 0, 0, AssignmentSource.ClassificationRule, clock.UtcNow)).ToArray();
+            var next = retained.Where(m => !paths.Contains(m.FilePath)).Concat(computed).ToArray();
+            if (next.Length == s.Memberships.Length && next.All(m => previous.TryGetValue(m.FilePath, out var old) && old == m))
+                return s;
             return s with
             {
-                Memberships = retained.Where(m => !paths.Contains(m.FilePath)).Concat(proposals.Select(p => VisualMembership.Create(p.Entry.Path.Value, p.TargetZoneId!.Value, 0, 0, AssignmentSource.ClassificationRule, clock.UtcNow))).ToArray()
+                Memberships = next
             };
         }, cancellationToken);
     }

@@ -1,0 +1,8 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Views.CalendarSurface" x:Name="SharedCalendarSurface">
+<Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
+ <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8"><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><PathIcon Data="{StaticResource CalendarIcon}" Width="18" Height="18" Foreground="{DynamicResource AccentBrush}"/><TextBlock Text="日历" Classes="heading widgetHeading"/></StackPanel><ComboBox x:Name="CalendarView" Grid.Column="1" Width="64" HorizontalAlignment="Left"/><Button x:Name="CalendarToday" Grid.Column="2" Content="今天" Classes="ghost"/></Grid>
+ <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto"><Button x:Name="PreviousPeriod" Content="‹" Classes="ghost"/><TextBlock x:Name="CalendarPeriod" Grid.Column="1" Classes="heading" VerticalAlignment="Center" TextAlignment="Center"/><Button x:Name="NextPeriod" Grid.Column="2" Content="›" Classes="ghost"/></Grid>
+ <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="CalendarBody" Spacing="8"/></ScrollViewer>
+ <Button x:Name="CalendarAddTask" Grid.Row="3" Content="＋ 在所选日期添加" Classes="ghost"/>
+</Grid>
+</UserControl>

@@ -1,55 +1,70 @@
+using DeskPilot.Application.Services;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
 using DeskPilot.Core.Tasks;
 
 namespace DeskPilot.Desktop.Widgets;
 
-public sealed class CalendarWidget : UserControl
+public sealed class CalendarWidget : UserControl, ICollapsedSummarySource
 {
+    public string CollapsedSummary => _selected.ToString("M月d日 dddd") + $" · {Tasks(_selected).Length} 项待办";
+    public event EventHandler? SummaryChanged;
     private readonly UiContext _context;
-    private readonly TextBlock _title = Ui.Text("", "heading");
-    private readonly ComboBox _view = new() { ItemsSource = new[] { "月", "周", "日" }, SelectedIndex = 0, Width = 64 };
-    private readonly StackPanel _body = new() { Spacing = 8 };
+    private readonly TextBlock _title;
+    private readonly ComboBox _view;
+    private readonly StackPanel _body;
+    private TopLevel? _topLevel;
     private DateOnly _selected = DateOnly.FromDateTime(DateTime.Now);
     public DateOnly SelectedDate => _selected;
     public CalendarWidget(UiContext context)
     {
         _context = context;
-        var head = Ui.Row(Ui.Text("日历", "heading"), _view, Ui.Action("今天", () => { _selected = DateOnly.FromDateTime(DateTime.Now); Render(); }, "ghost"));
-        var navigate = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-        navigate.Children.Add(Ui.Named(Ui.Action("‹", () => Navigate(-1), "ghost"), "PreviousPeriod"));
-        Grid.SetColumn(_title, 1);
-        navigate.Children.Add(_title);
-        var next = Ui.Named(Ui.Action("›", () => Navigate(1), "ghost"), "NextPeriod");
-        Grid.SetColumn(next, 2);
-        navigate.Children.Add(next);
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), RowSpacing = 6 };
-        root.Children.Add(head);
-        Grid.SetRow(navigate, 1);
-        root.Children.Add(navigate);
-        var scroll = Ui.Scroll(_body);
-        Grid.SetRow(scroll, 2);
-        root.Children.Add(scroll);
-        var add = Ui.Named(Ui.Button("＋ 在所选日期添加", () => context.Run(() => TaskDialogs.Edit(context, suggestedDate: _selected)), "ghost"), "CalendarAddTask");
-        Grid.SetRow(add, 3);
-        root.Children.Add(add);
-        Content = root;
+        var surface=new DeskPilot.Desktop.Views.CalendarSurface(); Content=surface;
+        _title=surface.FindControl<TextBlock>("CalendarPeriod")!; _view=surface.FindControl<ComboBox>("CalendarView")!;
+        _view.ItemsSource=new[]{"月","周","日"}; _view.SelectedIndex=0;
+        _body=surface.FindControl<StackPanel>("CalendarBody")!;
+        _body.SizeChanged += (_, _) => UpdateMonthWidth();
+        surface.FindControl<Button>("CalendarToday")!.Click+=(_,_)=>{_selected=DateOnly.FromDateTime(DateTime.Now);Render();};
+        surface.FindControl<Button>("PreviousPeriod")!.Click+=(_,_)=>Navigate(-1);
+        surface.FindControl<Button>("NextPeriod")!.Click+=(_,_)=>Navigate(1);
+        surface.FindControl<Button>("CalendarAddTask")!.Click+=async(_,_)=>await context.Run(()=>TaskDialogs.Edit(context,suggestedDate:_selected));
         _view.SelectionChanged += (_, _) => Render();
         Render();
     }
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _context.Service.Changed += Changed;
+        _context.Service.ChangedDetailed += Changed;
+        _topLevel = TopLevel.GetTopLevel(this);
+        if (_topLevel is not null) _topLevel.ScalingChanged += MonthScalingChanged;
+        UpdateMonthWidth();
     }
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _context.Service.Changed -= Changed;
+        _context.Service.ChangedDetailed -= Changed;
+        if (_topLevel is not null) _topLevel.ScalingChanged -= MonthScalingChanged;
+        _topLevel = null;
         base.OnDetachedFromVisualTree(e);
     }
-    private void Changed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(Render);
+    private void MonthScalingChanged(object? sender, EventArgs e) => UpdateMonthWidth();
+    private void UpdateMonthWidth()
+    {
+        // Seven equal physical-pixel columns prevent accumulated layout rounding drift.
+        var scale = _topLevel?.RenderScaling ?? 1;
+        var width = Math.Floor(Math.Min(420, _body.Bounds.Width) * scale / 7) * 7 / scale;
+        if (width <= 0) return;
+        foreach (var monthGrid in _body.Children.OfType<UniformGrid>())
+        {
+            monthGrid.HorizontalAlignment = HorizontalAlignment.Center;
+            monthGrid.Width = width;
+        }
+    }
+    private void Changed(object? sender, WorkbenchChangedEventArgs e) { if (e.Includes(WorkbenchArea.Tasks)) Dispatcher.UIThread.Post(Render); }
     private void Navigate(int direction)
     {
         _selected = _view.SelectedIndex switch
@@ -69,7 +84,7 @@ public sealed class CalendarWidget : UserControl
         {
             var days = new UniformGrid { Columns = 7 };
             foreach (var label in new[] { "一", "二", "三", "四", "五", "六", "日" })
-                days.Children.Add(Ui.Text(label, "muted"));
+                days.Children.Add(new TextBlock { Text = label, Classes = { "muted" }, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch });
             _body.Children.Add(days);
             var grid = new UniformGrid { Columns = 7, Rows = 6 };
             var first = new DateOnly(_selected.Year, _selected.Month, 1);
@@ -78,17 +93,33 @@ public sealed class CalendarWidget : UserControl
             {
                 var date = start.AddDays(i);
                 var count = Tasks(date).Length;
-                var button = Ui.Action(date.Day + (count > 0 ? "\n·" : ""), () => { _selected = date; Render(); }, date == _selected ? "primary" : "ghost");
-                button.Padding = new Thickness(2);
-                button.FontSize = 11;
-                button.MinWidth = 0;
-                button.MinHeight = 30;
+                var button = Ui.Action("", () => { _selected = date; Render(); }, date == _selected ? "primary" : "ghost");
+                var cell = new Grid { Height = 32 };
+                var number = new TextBlock { Name = "DateNumber", Text = date.Day.ToString(), FontSize = 13, LineHeight = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                number.Bind(TextBlock.ForegroundProperty, button.GetObservable(Button.ForegroundProperty));
+                cell.Children.Add(number);
+                var marker = new Ellipse { Name = "TaskMarker", Width = 3, Height = 3, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2), IsVisible = count > 0 };
+                marker.Bind(Shape.FillProperty, button.GetObservable(Button.ForegroundProperty));
+                cell.Children.Add(marker);
+                button.Content = cell;
+                Avalonia.Automation.AutomationProperties.SetName(button, date.ToString("yyyy-MM-dd") + "，" + count + "项任务");
+                button.Padding = new Thickness(0);
+                button.BorderThickness = new Thickness(0);
+                button.FontSize = 13;
+                button.MinWidth = 24;
+                button.Width = 32;
+                button.Height = 32;
+                button.HorizontalAlignment = HorizontalAlignment.Center;
+                button.VerticalAlignment = VerticalAlignment.Center;
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.VerticalContentAlignment = VerticalAlignment.Stretch;
+                button.MinHeight = 32;
                 button.Opacity = date.Month == _selected.Month ? 1 : 0.4;
                 ToolTip.SetTip(button, date.ToString("yyyy-MM-dd") + " · " + count + " 项任务");
                 grid.Children.Add(button);
             }
             _body.Children.Add(grid);
-            Agenda(_selected);
+            if (Tasks(_selected).Length > 0) Agenda(_selected);
         }
         else if (_view.SelectedIndex == 1)
         {
@@ -98,6 +129,8 @@ public sealed class CalendarWidget : UserControl
         }
         else
             Agenda(_selected);
+        UpdateMonthWidth();
+        SummaryChanged?.Invoke(this, EventArgs.Empty);
     }
     private void Agenda(DateOnly date)
     {

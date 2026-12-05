@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Views.SettingsSurface">
+ <Border x:Name="SettingsFrame" Background="{DynamicResource DialogBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="22">
+  <Grid Margin="22" RowDefinitions="Auto,*,Auto" RowSpacing="18">
+   <Grid x:Name="SettingsHeader" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Background="Transparent" MinHeight="42">
+    <PathIcon Data="{StaticResource PilotMark}" Width="26" Height="30" Foreground="{DynamicResource AccentBrush}"/>
+    <StackPanel Grid.Column="1"><TextBlock Text="DeskPilot" FontSize="23" FontWeight="SemiBold"/><TextBlock Text="让桌面，回到有序。" Classes="muted"/></StackPanel>
+    <Button x:Name="SettingsClose" Grid.Column="2" Classes="windowCommand" ToolTip.Tip="关闭设置，放弃未应用的更改" AutomationProperties.Name="关闭设置"><PathIcon Data="{StaticResource CloseIcon}" Width="14" Height="14"/></Button>
+   </Grid>
+   <Grid Grid.Row="1" ColumnDefinitions="195,*" ColumnSpacing="20">
+    <StackPanel Spacing="8">
+     <TextBlock Text="设置 / 管理中心" Classes="heading" Margin="8,4,0,0"/><TextBlock Text="配置外观、规则与系统能力" Classes="muted" Margin="8,0,0,18"/>
+     <Button x:Name="NavAppearance" Classes="settingsNav" Tag="0" HorizontalContentAlignment="Left"><Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"><PathIcon Data="{StaticResource ThemeIcon}" Width="18" Height="18"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="外观与工作空间" FontWeight="SemiBold"/><TextBlock Text="主题、布局、组件" Classes="muted"/></StackPanel></Grid></Button>
+     <Button x:Name="NavFiles" Classes="settingsNav" Tag="1" HorizontalContentAlignment="Left"><Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"><PathIcon Data="{StaticResource FolderIcon}" Width="18" Height="18"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="桌面文件管理" FontWeight="SemiBold"/><TextBlock Text="分类、视图与桌面模式" Classes="muted"/></StackPanel></Grid></Button>
+     <Button x:Name="NavRules" Classes="settingsNav" Tag="2" HorizontalContentAlignment="Left"><Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"><PathIcon Data="{StaticResource TaskIcon}" Width="18" Height="18"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="自动分类规则" FontWeight="SemiBold"/><TextBlock Text="条件、优先级、启用状态" Classes="muted"/></StackPanel></Grid></Button>
+     <Button x:Name="NavSystem" Classes="settingsNav" Tag="3" HorizontalContentAlignment="Left"><Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"><PathIcon Data="{StaticResource SettingsIcon}" Width="18" Height="18"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="提醒与系统" FontWeight="SemiBold"/><TextBlock Text="通知、启动与快捷键" Classes="muted"/></StackPanel></Grid></Button>
+     <Button x:Name="NavData" Classes="settingsNav" Tag="4" HorizontalContentAlignment="Left"><Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"><PathIcon Data="{StaticResource DockIcon}" Width="18" Height="18"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="数据与备份" FontWeight="SemiBold"/><TextBlock Text="备份、恢复与配置" Classes="muted"/></StackPanel></Grid></Button>
+     <Button x:Name="NavAbout" Classes="settingsNav" Tag="5" HorizontalContentAlignment="Left"><Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"><PathIcon Data="{StaticResource PilotMark}" Width="18" Height="18"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="关于" FontWeight="SemiBold"/><TextBlock Text="版本与隐私" Classes="muted"/></StackPanel></Grid></Button>
+    </StackPanel>
+    <ScrollViewer x:Name="SettingsContentScroll" Grid.Column="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+     <Grid x:Name="SettingsColumns" ColumnDefinitions="*,310" RowDefinitions="Auto,Auto" ColumnSpacing="18" RowSpacing="18">
+      <StackPanel x:Name="SettingsMain" Spacing="16">
+       <TextBlock x:Name="SettingsPageTitle" Text="桌面文件管理" FontSize="25" FontWeight="SemiBold"/>
+       <TextBlock x:Name="SettingsPageDescription" Text="分类、视图和工作模式，让桌面始终清晰有序。" Classes="muted" TextWrapping="Wrap"/>
+       <Border x:Name="AppearanceContent" Classes="settingsCard" IsVisible="False"/>
+       <StackPanel x:Name="FilesContent" Spacing="16">
+        <Border Classes="settingsCard"><StackPanel Spacing="12"><TextBlock Text="全局分类与文件归属" Classes="heading"/><TextBlock Text="手动归属  ›  用户规则  ›  内置规则  ›  未分类" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/><TextBlock Text="分类与归属在所有工作空间共享。此处仅控制当前空间显示哪些分类。整理始终只更新视觉映射，原始文件保留在原处。" Classes="muted" TextWrapping="Wrap"/><ContentControl x:Name="FileCategoryContent"/></StackPanel></Border>
+       </StackPanel>
+       <Border x:Name="RulesContent" Classes="settingsCard"><StackPanel Spacing="12">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"><TextBlock Text="文件分类规则" Classes="heading" VerticalAlignment="Center"/><Button x:Name="RuleAdd" Grid.Column="1" Content="新建规则" Classes="ghost"/></Grid>
+        <TextBlock Text="所有条件同时匹配；用户规则优先于内置规则。更改先保留在草稿，点击应用或保存后生效。" Classes="muted" TextWrapping="Wrap"/>
+        <Button x:Name="RuleReset" Content="恢复内置默认规则" Classes="ghost" HorizontalAlignment="Left"/>
+        <StackPanel x:Name="RuleRows" Spacing="6"/>
+       </StackPanel></Border>
+       <Border x:Name="SystemContent" Classes="settingsCard" IsVisible="False"/>
+       <Border x:Name="DataContent" Classes="settingsCard" IsVisible="False"/>
+       <Border x:Name="AboutContent" Classes="settingsCard" IsVisible="False"/>
+      </StackPanel>
+      <Border x:Name="SettingsPreview" Grid.Column="1" Classes="settingsCard" VerticalAlignment="Top">
+       <StackPanel Spacing="16">
+        <TextBlock Text="工作空间预览" Classes="heading"/>
+        <Border Background="{DynamicResource CanvasBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="12" Padding="12">
+         <StackPanel Spacing="10"><TextBlock x:Name="PreviewWorkspaceName" FontWeight="SemiBold"/><TextBlock x:Name="PreviewSummary" Classes="muted" TextWrapping="Wrap"/><WrapPanel x:Name="PreviewCategories" Orientation="Horizontal"/></StackPanel>
+        </Border>
+        <TextBlock Text="默认视图方式" FontWeight="SemiBold"/>
+        <ComboBox x:Name="SettingsFileView" HorizontalAlignment="Stretch" AutomationProperties.Name="默认文件视图"><ComboBoxItem Content="分组视图（推荐）"/><ComboBoxItem Content="标签视图"/></ComboBox>
+        <TextBlock Text="自由桌面工作模式" FontWeight="SemiBold"/>
+        <ComboBox x:Name="SettingsWindowLayer" HorizontalAlignment="Stretch" AutomationProperties.Name="自由桌面窗口层级"><ComboBoxItem Content="桌面嵌入模式"/><ComboBoxItem Content="普通悬浮模式"/></ComboBox>
+        <TextBlock x:Name="LayerExplanation" Classes="muted" TextWrapping="Wrap"/>
+        <TextBlock Text="预览使用当前真实分类与计数。未点击应用或保存前，不改变工作区。" Classes="muted" TextWrapping="Wrap"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+    </ScrollViewer>
+   </Grid>
+   <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8"><TextBlock x:Name="SettingsFeedback" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Center"/><Button x:Name="SettingsCancel" Grid.Column="1" Content="取消" Classes="ghost"/><Button x:Name="SettingsApply" Grid.Column="2" Content="应用"/><Button x:Name="SettingsSave" Grid.Column="3" Content="保存并关闭" Classes="primary"/></Grid>
+  </Grid>
+ </Border>
+</UserControl>

@@ -26,6 +26,14 @@ internal static class Ui
         b.Click += async (_, _) => await action();
         return b;
     }
+    public static Button IconButton(string label, string icon, Func<Task> action)
+    {
+        var button = Button("", action, "windowCommand");
+        button.Content = new PathIcon { Data = (Geometry)Avalonia.Application.Current!.FindResource(icon)!, Width = 14, Height = 14 };
+        AutomationProperties.SetName(button, label);
+        ToolTip.SetTip(button, label);
+        return button;
+    }
     public static Button Action(string text, Action action, string? style = null) => Button(text, () => { action(); return Task.CompletedTask; }, style);
     public static StackPanel Stack(params Control[] children)
     {

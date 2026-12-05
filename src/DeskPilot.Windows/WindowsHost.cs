@@ -13,20 +13,44 @@ public sealed class WindowsHost : NativeWindow, IDisposable
     private readonly Action _displayChanged;
     private readonly WinEventCallback _windowEvent;
     private readonly nint _eventHook;
+    private readonly Dictionary<nint,DesktopEmbeddedLayer> _embedded = [];
+    public WindowLayerResult ApplyWindowLayer(nint window, WindowLayer layer)
+    {
+        if(layer != WindowLayer.DesktopEmbedded)
+        {
+            ReleaseWindow(window);
+            FloatingWindowLayer.Apply(window,layer);
+            return new(false, layer==WindowLayer.Desktop ? "普通悬浮 · 置底（非桌面嵌入）" : "普通悬浮");
+        }
+        if (_embedded.TryGetValue(window, out var stale) && !stale.IsHostAvailable) ReleaseWindow(window);
+        if(!_embedded.TryGetValue(window,out var embedded)) _embedded[window]=embedded=new(DesktopEmbeddedLayer.FindDesktopHost());
+        var result=embedded.Attach(window);
+        if(!result.IsEmbedded) { ReleaseWindow(window); FloatingWindowLayer.Apply(window,WindowLayer.Normal); }
+        return result;
+    }
+    public static bool TryGetScreenPosition(nint window, out int x, out int y)
+    {
+        x = y = 0;
+        if (!NativeLayer.IsWindow(window) || !NativeLayer.GetWindowRect(window, out var rect)) return false;
+        x = rect.Left; y = rect.Top;
+        return true;
+    }
+    public void ReleaseWindow(nint window) { if(_embedded.Remove(window,out var layer))layer.Dispose(); }
     public event EventHandler? ExplorerRecovered;
     public event EventHandler? LayerInvalidated;
     public string? HotkeyError
     {
         get; private set;
     }
-    public WindowsHost(Action show, Action switchMode, Action exit, Action displayChanged)
+    public WindowsHost(Action show, Action switchMode, Action exit, Action displayChanged, Action? manageDesktop = null)
     {
         _show = show;
         _displayChanged = displayChanged;
         CreateHandle(new CreateParams { Caption = "DeskPilot message sink", Style = 0 });
         _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打开工作台", null, (_, _) => show());
+        menu.Items.Add("显示工作台 / 桌面组件", null, (_, _) => show());
+        menu.Items.Add("管理自由桌面", null, (_, _) => (manageDesktop ?? show)());
         menu.Items.Add("切换整合 / 自由桌面", null, (_, _) => switchMode());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出 DeskPilot", null, (_, _) => exit());
@@ -98,21 +122,15 @@ public sealed class WindowsHost : NativeWindow, IDisposable
     }
     private static Icon CreateIcon()
     {
-        using var bitmap = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bitmap);
-        g.Clear(Color.FromArgb(47, 34, 30));
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using var brush = new SolidBrush(Color.FromArgb(229, 157, 118));
-        g.FillPolygon(brush, [new Point(8, 6), new Point(26, 16), new Point(8, 26), new Point(12, 16)]);
-        var h = bitmap.GetHicon();
-        try
-        {
-            return (Icon)Icon.FromHandle(h).Clone();
-        }
-        finally { DestroyIcon(h); }
+        using var stream = typeof(WindowsHost).Assembly.GetManifestResourceStream("DeskPilot.Product.ico")
+            ?? throw new InvalidOperationException("DeskPilot product icon resource is missing.");
+        using var icon = new Icon(stream, 32, 32);
+        return (Icon)icon.Clone();
     }
     public void Dispose()
     {
+        foreach(var layer in _embedded.Values)layer.Dispose();
+        _embedded.Clear();
         if (_eventHook != 0)
             UnhookWinEvent(_eventHook);
         UnregisterHotKey(Handle, 1);
@@ -126,7 +144,6 @@ public sealed class WindowsHost : NativeWindow, IDisposable
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool UnregisterHotKey(nint hWnd, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyIcon(nint icon);
     private delegate void WinEventCallback(nint hook, uint eventId, nint window, int objectId, int childId, uint thread, uint time);
     [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint minimum, uint maximum, nint module, WinEventCallback callback, uint process, uint thread, uint flags);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool UnhookWinEvent(nint hook);

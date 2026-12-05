@@ -99,6 +99,8 @@ public sealed class WorkbenchContentTests : IDisposable
     {
         using var s = await Open();
         var zone = await s.AddZoneAsync("Files");
+        // Isolate the no-rule-match regression from R2's intentional folder/fallback defaults.
+        foreach (var rule in s.State.Rules.Where(r => r.IsBuiltIn).ToArray()) await s.DeleteRuleAsync(rule.Id);
         var path = Path.Combine(_dir, "entry.pdf");
         await s.SaveRuleAsync(ClassificationRule.Create("Files", 1, zone, [ClassificationCondition.Create(ClassificationConditionType.EntryKindEquals, "File")]));
         await s.ApplyClassificationAsync([FileEntry.Create(path, FileSystemEntryKind.File)]);

@@ -1,0 +1,7 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Controls.FileItemCard" IsHitTestVisible="False">
+  <Grid RowDefinitions="36,Auto,Auto" RowSpacing="6" MinHeight="96">
+    <ContentControl x:Name="FileIconSlot" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <TextBlock x:Name="FileItemTitle" Grid.Row="1" FontSize="13" LineHeight="17" MinHeight="34" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Top" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"/>
+    <TextBlock x:Name="FileRowDetails" Grid.Row="2" Classes="muted" FontSize="11" TextAlignment="Center" HorizontalAlignment="Stretch" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+  </Grid>
+</UserControl>

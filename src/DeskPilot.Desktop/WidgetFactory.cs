@@ -17,7 +17,7 @@ internal static class WidgetFactory
     };
     public static string Title(UiContext context, WidgetState state) => state.Kind switch
     {
-        WidgetKind.FileBrowser => context.Service.State.Zones.FirstOrDefault(z => z.Id == state.ZoneId)?.Name ?? "文件分区",
+        WidgetKind.FileBrowser => context.Service.State.Zones.FirstOrDefault(z => z.Id == state.ZoneId)?.Name ?? "文件工作区",
         WidgetKind.Todo => "待办事项",
         WidgetKind.Calendar => "日历",
         WidgetKind.Notes => context.Service.State.Document.Notes.FirstOrDefault(n => n.Id == state.NoteId)?.Title ?? "便签",

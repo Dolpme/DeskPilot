@@ -99,7 +99,7 @@
       "deskpilot.application": {
         "type": "Project",
         "dependencies": {
-          "DeskPilot.Core": "[1.0.0, )"
+          "DeskPilot.Core": "[1.2.0, )"
         }
       },
       "deskpilot.core": {
@@ -108,8 +108,8 @@
       "deskpilot.windows": {
         "type": "Project",
         "dependencies": {
-          "DeskPilot.Application": "[1.0.0, )",
-          "DeskPilot.Core": "[1.0.0, )"
+          "DeskPilot.Application": "[1.2.0, )",
+          "DeskPilot.Core": "[1.2.0, )"
         }
       }
     },

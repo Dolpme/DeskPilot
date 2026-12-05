@@ -1,0 +1,54 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:DeskPilot.Desktop.ViewModels" x:DataType="vm:WorkspaceViewModel" x:Class="DeskPilot.Desktop.Views.UnifiedWorkspaceSurface">
+  <Border x:Name="WorkspaceFrame" CornerRadius="{StaticResource WindowRadius}" Background="{DynamicResource CanvasBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1">
+    <Border x:Name="SurfaceClip" CornerRadius="{StaticResource WindowRadius}" ClipToBounds="True">
+      <Grid>
+        <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="{StaticResource WindowPadding}" RowSpacing="12">
+          <Grid x:Name="WorkspaceHeader" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="18" Background="Transparent" MinHeight="48">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="10">
+              <PathIcon Data="{StaticResource PilotMark}" Foreground="{DynamicResource AccentBrush}" Width="24" Height="28"/>
+              <StackPanel Spacing="1" VerticalAlignment="Center">
+                <TextBlock Text="DeskPilot" FontSize="20" FontWeight="SemiBold"/>
+                <TextBlock Text="让桌面井然有序" Classes="muted" FontSize="12"/>
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10" IsVisible="{Binding ShowClock}">
+              <TextBlock x:Name="WorkspaceClock" Text="{Binding Clock}" FontSize="28" FontWeight="Light" VerticalAlignment="Center"/>
+              <TextBlock x:Name="WorkspaceDate" Text="{Binding Date}" Classes="muted" FontSize="12" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel x:Name="WorkspaceCommands" Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+          </Grid>
+          <ScrollViewer x:Name="WorkspaceScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+            <Grid x:Name="WorkspaceBody" MaxWidth="1600" HorizontalAlignment="Center" ColumnDefinitions="360,*" ColumnSpacing="12">
+              <ScrollViewer x:Name="WorkspaceSupportScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <Grid x:Name="WorkspaceSupport" ColumnDefinitions="*" RowDefinitions="Auto,Auto" RowSpacing="12">
+                  <ScrollViewer x:Name="WorkspaceCaptureScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <Grid x:Name="WorkspaceCapturePanel" ColumnDefinitions="*" RowDefinitions="Auto,Auto" RowSpacing="12">
+                      <Border x:Name="TasksPanel" IsVisible="{Binding TasksVisible}" Classes="panel"/>
+                      <Border x:Name="NotesPanel" IsVisible="{Binding NotesVisible}" Classes="panel" Grid.Row="1"/>
+                    </Grid>
+                  </ScrollViewer>
+                  <Border x:Name="CalendarPanel" IsVisible="{Binding CalendarVisible}" Classes="panel" Grid.Row="1"/>
+                </Grid>
+              </ScrollViewer>
+              <Border x:Name="FilesPanel" IsVisible="{Binding FilesVisible}" Classes="panel" Grid.Column="1"/>
+            </Grid>
+          </ScrollViewer>
+          <Border x:Name="DockPanel" IsVisible="{Binding DockVisible}" Grid.Row="2" Classes="panel" Padding="16,8" HorizontalAlignment="Center" MaxHeight="116"/>
+          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,20,0">
+            <TextBlock x:Name="WorkspaceStatus" Classes="muted" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis" FontSize="12"/>
+            <TextBlock x:Name="WorkspaceSummary" Text="{Binding Summary}" Grid.Column="1" Classes="muted" FontSize="12"/>
+          </Grid>
+        </Grid>
+        <StackPanel x:Name="EmptyWorkspace" IsVisible="{Binding NoVisibleComponents}" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420" Spacing="12">
+          <TextBlock Text="当前工作空间没有显示组件" Classes="heading" TextAlignment="Center"/>
+          <TextBlock Text="在设置中选择要显示的组件，或恢复基础组件显示。任务、便签和文件归属都会保留。" Classes="muted" TextWrapping="Wrap" TextAlignment="Center"/>
+          <Button x:Name="RestoreWorkspaceComponents" Content="恢复基础组件显示" Classes="primary" HorizontalAlignment="Center"/>
+          <Button x:Name="ConfigureWorkspaceComponents" Content="设置组件" Classes="ghost" HorizontalAlignment="Center"/>
+        </StackPanel>
+        <Border x:Name="WorkspaceResizeGrip" Width="28" Height="28" Margin="0,0,6,6" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomRightCorner" ToolTip.Tip="拖动调整工作台尺寸" AutomationProperties.Name="调整工作台尺寸">
+          <PathIcon Data="{StaticResource ResizeIcon}" Foreground="{DynamicResource MutedBrush}" Width="14" Height="14" IsHitTestVisible="False"/>
+        </Border>
+      </Grid>
+    </Border>
+  </Border>
+</UserControl>

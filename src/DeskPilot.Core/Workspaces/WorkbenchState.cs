@@ -5,13 +5,19 @@ namespace DeskPilot.Core.Workspaces;
 
 public enum WindowLayer
 {
-    Normal, Topmost, Desktop
+    Normal, Topmost, Desktop, DesktopEmbedded
 }
 public sealed record WidgetState(Guid Id, WidgetKind Kind, double X, double Y, double Width, double Height,
     bool IsVisible = true, bool IsLocked = false, bool IsCollapsed = false, double Opacity = 0.95,
     WindowLayer Layer = WindowLayer.Normal, string? DisplayId = null, Guid? ZoneId = null, Guid? NoteId = null);
 public sealed record WorkspaceProfile(Guid Id, string Name, WorkspaceMode Mode, string Theme,
-    double Opacity, WidgetState[] Widgets, Guid[] ZoneIds, bool AutoClassify = false, WidgetState? UnifiedWindow = null);
+    double Opacity, WidgetState[] Widgets, Guid[] ZoneIds, bool AutoClassify = false, WidgetState? UnifiedWindow = null, FileViewState? FileView = null,
+    TaskViewState? TaskView = null, NoteViewState? NoteView = null);
+public sealed record TaskViewState(string View = "Inbox", Guid? ListId = null, string Search = "", string? Tag = null);
+public sealed record NoteViewState(Guid? SelectedNoteId = null, bool ShowHidden = false);
+public sealed record FileViewState(string Mode = "grouped", Guid? SelectedZoneId = null, string Search = "", string Type = "全部类型", string? Tag = null, Guid[]? CollapsedZoneIds = null, bool UnassignedOnly = false);
+public sealed record FileMigrationConflict(string Path, Guid SelectedZoneId, Guid[] CandidateZoneIds, string Reason);
+public sealed record FileMigrationRecord(DateTimeOffset AppliedAt, Dictionary<Guid, Guid> ZoneMap, FileMigrationConflict[] Conflicts);
 public sealed record TaskList(Guid Id, string Name, string Color = "#DE936F");
 public sealed record Subtask(Guid Id, string Title, bool IsCompleted = false);
 public sealed record TaskDetails(Guid TaskId, string[] Tags, Subtask[] Subtasks, Guid? SeriesId = null,
@@ -21,10 +27,14 @@ public sealed record StickyNote(Guid Id, string Title, string Text, string Color
 public sealed record Launcher(Guid Id, string Name, string Target, string? IconPath = null);
 public sealed record ZoneOptions(Guid ZoneId, string? FolderPath = null, string[]? Tags = null, int Columns = 3, string Sort = "name");
 public sealed record FileLabels(string Path, string[] Tags);
+public sealed record FileIdentityReference(string Path, string Identity);
 
 public sealed record WorkbenchDocument
 {
-    public int Version { get; init; } = 1;
+    public int Version { get; init; } = 2;
+    public int DefaultRulesVersion { get; init; }
+    public bool AutoClassify { get; init; } = true;
+    public FileMigrationRecord? FileMigration { get; init; }
     public Guid ActiveProfileId
     {
         get; init;
@@ -37,6 +47,8 @@ public sealed record WorkbenchDocument
     public Launcher[] Launchers { get; init; } = [];
     public ZoneOptions[] ZoneOptions { get; init; } = [];
     public FileLabels[] FileLabels { get; init; } = [];
+    public string[] ReferencedFiles { get; init; } = [];
+    public FileIdentityReference[] FileIdentities { get; init; } = [];
     public bool StartupEnabled
     {
         get; init;
@@ -67,12 +79,16 @@ public sealed record WorkbenchState(TaskItem[] Tasks, DesktopZone[] Zones, Visua
             var a = ids.ToArray();
             return a.All(i => i != Guid.Empty) && a.Distinct().Count() == a.Length;
         }
-        Require(Document.Version == 1, "Unsupported workspace document version.");
+        Require(Document.Version is 1 or 2, "Unsupported workspace document version.");
         Require(Unique(Tasks.Select(t => t.Id)) && Unique(Zones.Select(z => z.Id)) && Unique(Rules.Select(r => r.Id)), "Duplicate or empty entity ids.");
         Require(Document.Profiles.Length > 0 && Unique(Document.Profiles.Select(p => p.Id)) && Document.Profiles.Any(p => p.Id == Document.ActiveProfileId), "Invalid active workspace.");
         var zones = Zones.Select(z => z.Id).ToHashSet();
         Require(Memberships.Select(m => m.FilePath).Distinct().Count() == Memberships.Length && Memberships.All(m => zones.Contains(m.ZoneId)), "Invalid visual membership.");
         Require(Rules.All(r => zones.Contains(r.TargetZoneId)), "Invalid rule zone.");
+        Require(Document.ReferencedFiles.All(Path.IsPathFullyQualified)
+            && Document.ReferencedFiles.Select(NormalizedPath.From).Distinct().Count() == Document.ReferencedFiles.Length, "Invalid or duplicate file references.");
+        Require(Document.FileIdentities.All(r => Path.IsPathFullyQualified(r.Path) && !string.IsNullOrWhiteSpace(r.Identity)), "Invalid file identity reference.");
+        Require(Document.FileIdentities.Select(r => NormalizedPath.From(r.Path)).Distinct().Count() == Document.FileIdentities.Length, "Duplicate file identity paths.");
         foreach (var profile in Document.Profiles)
         {
             Require(!string.IsNullOrWhiteSpace(profile.Name) && Enum.IsDefined(profile.Mode) && profile.Theme is "dark" or "light" or "system", "Invalid workspace theme or name.");

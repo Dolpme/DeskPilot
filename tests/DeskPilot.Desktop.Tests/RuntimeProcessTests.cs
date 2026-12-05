@@ -14,6 +14,12 @@ public sealed class RuntimeProcessTests(ITestOutputHelper output) : IDisposable
     [Fact]
     public async Task BackgroundRuntime_RequestsDueReminderOnlyOnceAcrossRestartAndExitsCleanly()
     {
+        static object? StartupValue()
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            return key?.GetValue("DeskPilot");
+        }
+        var startupBefore = StartupValue();
         var db = new SqliteDatabase(Path.Combine(_dir, "deskpilot.db"));
         await db.InitializeAsync();
         using (var service = new WorkbenchService(new SqliteWorkbenchRepository(db), new SystemClock()))
@@ -24,7 +30,7 @@ public sealed class RuntimeProcessTests(ITestOutputHelper output) : IDisposable
         var log = Path.Combine(_dir, "runtime.log");
         async Task Run(bool expectReminder)
         {
-            using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "DeskPilot.exe")) { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--data-dir", _dir, "--background" } })!;
+            using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "DeskPilot.exe")) { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--data-dir", _dir, "--background", "--isolated" } })!;
             try
             {
                 var deadline = DateTime.UtcNow.AddSeconds(15);
@@ -52,6 +58,8 @@ public sealed class RuntimeProcessTests(ITestOutputHelper output) : IDisposable
         var lines = await File.ReadAllLinesAsync(log);
         Assert.Single(lines, l => l.Contains("Reminder notification requested"));
         Assert.Equal(2, lines.Count(l => l.Contains("Clean shutdown")));
+        Assert.Equal(2, lines.Count(l => l.Contains("Isolated run: global hotkey and startup registration skipped.")));
+        Assert.Equal(startupBefore, StartupValue());
         output.WriteLine(string.Join(Environment.NewLine, lines));
     }
     public void Dispose()
@@ -68,7 +76,7 @@ public sealed class RuntimeProcessTests(ITestOutputHelper output) : IDisposable
         await File.WriteAllTextAsync(log + ".1", "previous one");
         await File.WriteAllTextAsync(log + ".2", "previous two");
         await File.WriteAllTextAsync(log + ".3", "oldest");
-        using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "DeskPilot.exe")) { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--data-dir", _dir, "--background" } })!;
+        using var process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "DeskPilot.exe")) { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--data-dir", _dir, "--background", "--isolated" } })!;
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(15);

@@ -1,0 +1,6 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Views.DockSurface" x:Name="SharedDockSurface" AutomationProperties.Name="快捷启动台">
+<Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" MinHeight="56">
+ <ScrollViewer x:Name="DockScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel x:Name="DockItems" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/></ScrollViewer>
+ <Button x:Name="DockAdd" Grid.Column="1" Width="32" Height="32" Padding="0" Classes="ghost" VerticalAlignment="Center" ToolTip.Tip="添加启动入口" AutomationProperties.Name="添加启动入口"><PathIcon Data="{StaticResource AddIcon}" Width="14" Height="14"/></Button>
+</Grid>
+</UserControl>

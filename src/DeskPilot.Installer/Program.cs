@@ -7,6 +7,7 @@ namespace DeskPilot.Installer;
 internal static class Program
 {
     private const string RegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskPilot";
+    private static string ProductVersion => Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
     [STAThread]
     private static int Main(string[] args)
     {
@@ -22,7 +23,7 @@ internal static class Program
         var shell = !args.Contains("--no-shell");
         try
         {
-            if (!quiet && MessageBox.Show(uninstall ? "卸载 DeskPilot？个人数据库、备份和原始文件将保留。" : "安装 DeskPilot 1.0 到：\n" + directory + "\n\n关闭正在运行的 DeskPilot 后继续。", "DeskPilot 安装程序", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+            if (!quiet && MessageBox.Show(uninstall ? "卸载 DeskPilot？个人数据库、备份和原始文件将保留。" : "安装 DeskPilot " + ProductVersion + " 到：\n" + directory + "\n\n关闭正在运行的 DeskPilot 后继续。", "DeskPilot 安装程序", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
                 return 0;
             if (uninstall && Environment.ProcessPath!.StartsWith(Path.GetFullPath(directory).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
             {
@@ -61,26 +62,8 @@ internal static class Program
             else
             {
                 using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("DeskPilot.Payload.zip") ?? throw new IOException("Installation payload missing. Build with scripts/publish.ps1.");
-                installation.Install(payload, directory, Environment.ProcessPath!);
-                if (shell)
-                {
-                    using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
-                    key.SetValue("DisplayName", "DeskPilot");
-                    key.SetValue("DisplayVersion", "1.0.0");
-                    key.SetValue("Publisher", "DeskPilot");
-                    key.SetValue("InstallLocation", directory);
-                    key.SetValue("DisplayIcon", Path.Combine(directory, "DeskPilot.exe"));
-                    key.SetValue("UninstallString", "\"" + Path.Combine(directory, "DeskPilot.Uninstall.exe") + "\" --uninstall");
-                    key.SetValue("NoModify", 1);
-                    key.SetValue("NoRepair", 1);
-                    dynamic ws = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-                    dynamic shortcut = ws.CreateShortcut(ShortcutPath());
-                    shortcut.TargetPath = Path.Combine(directory, "DeskPilot.exe");
-                    shortcut.WorkingDirectory = directory;
-                    shortcut.Save();
-                    System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shortcut);
-                    System.Runtime.InteropServices.Marshal.FinalReleaseComObject(ws);
-                }
+                installation.Install(payload, directory, Environment.ProcessPath!,
+                    shell ? new ShellRegistration(RegistryPath, ShortcutPath(), ProductVersion) : null);
             }
             if (!quiet)
                 MessageBox.Show(uninstall ? "DeskPilot 已卸载，个人数据已保留。" : "安装完成。请从开始菜单打开 DeskPilot。", "DeskPilot");

@@ -1,0 +1,14 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Controls.FileGroupCard">
+  <Border Classes="fileGroupCard" Padding="12" Background="{DynamicResource GroupBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="12">
+    <Expander x:Name="GroupExpander" Classes="filegroup" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+      <Expander.Header>
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" MinHeight="28">
+          <PathIcon Data="{StaticResource FolderIcon}" Foreground="{DynamicResource AccentBrush}" Width="18" Height="18" VerticalAlignment="Center"/>
+          <TextBlock x:Name="GroupTitle" Grid.Column="1" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center"/>
+          <TextBlock x:Name="GroupCount" Grid.Column="2" Classes="muted" VerticalAlignment="Center"/>
+        </Grid>
+      </Expander.Header>
+      <ContentControl x:Name="GroupBody" Margin="0,8,0,0" HorizontalContentAlignment="Stretch"/>
+    </Expander>
+  </Border>
+</UserControl>

@@ -36,11 +36,11 @@ public sealed class WindowsFileCatalog : IFileCatalog
         if ((attributes & FileAttributes.Directory) != 0)
         {
             var directory = new DirectoryInfo(normalized.Value);
-            return FileEntry.Create(normalized.Value, FileSystemEntryKind.Directory, lastModifiedAt: directory.LastWriteTimeUtc);
+            return FileEntry.Create(normalized.Value, FileSystemEntryKind.Directory, lastModifiedAt: directory.LastWriteTimeUtc, stableIdentity: WindowsFileIdentity.Read(normalized.Value));
         }
         var file = new FileInfo(normalized.Value);
         var kind = file.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase) || file.Extension.Equals(".url", StringComparison.OrdinalIgnoreCase) ? FileSystemEntryKind.Shortcut : FileSystemEntryKind.File;
-        return FileEntry.Create(normalized.Value, kind, file.Length, file.LastWriteTimeUtc);
+        return FileEntry.Create(normalized.Value, kind, file.Length, file.LastWriteTimeUtc, WindowsFileIdentity.Read(normalized.Value));
     }
     public Task OpenAsync(string path, CancellationToken cancellationToken = default)
     {

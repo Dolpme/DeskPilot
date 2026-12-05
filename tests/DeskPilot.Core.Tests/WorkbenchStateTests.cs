@@ -38,4 +38,18 @@ public sealed class WorkbenchStateTests
         var state = Valid();
         Assert.Throws<ArgumentException>(() => (state with { Document = state.Document with { ActiveProfileId = Guid.NewGuid() } }).Validate());
     }
+    [Theory]
+    [InlineData("relative.txt", "identity")]
+    [InlineData("C:\\fixture.txt", "")]
+    public void RejectsInvalidStableIdentityReference(string path,string identity)
+    {
+        var state=Valid();
+        Assert.Throws<ArgumentException>(()=>(state with {Document=state.Document with {FileIdentities=[new(path,identity)]}}).Validate());
+    }
+    [Fact]
+    public void RejectsDuplicateStableIdentityPaths()
+    {
+        var state=Valid();
+        Assert.Throws<ArgumentException>(()=>(state with {Document=state.Document with {FileIdentities=[new("C:\\fixture.txt","one"),new("c:\\FIXTURE.txt","two")]}}).Validate());
+    }
 }

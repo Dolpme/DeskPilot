@@ -1,3 +1,4 @@
+using DeskPilot.Application.Services;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -8,36 +9,33 @@ using Avalonia.Platform.Storage;
 
 namespace DeskPilot.Desktop.Widgets;
 
-public sealed class DockWidget : UserControl
+public sealed class DockWidget : UserControl, ICollapsedSummarySource
 {
+    public string CollapsedSummary => _context.Service.State.Document.Launchers.Length == 0
+        ? "尚未添加快捷入口" : $"{_context.Service.State.Document.Launchers.Length} 个快捷入口";
+    public event EventHandler? SummaryChanged;
     private readonly UiContext _context;
-    private readonly WrapPanel _items = new() { Orientation = Orientation.Horizontal };
+    private readonly StackPanel _items;
     private Launcher[]? _last;
     public DockWidget(UiContext context)
     {
         _context = context;
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 16 };
-        row.Children.Add(Ui.Stack(Ui.Text("启动台", "heading"), Ui.Text("拖拽排序", "muted")));
-        var scroll = Ui.Scroll(_items);
-        Grid.SetColumn(scroll, 1);
-        row.Children.Add(scroll);
-        var add = Ui.Named(Ui.Button("＋ 添加", () => context.Run(() => EditLauncher(context)), "ghost"), "DockAdd");
-        Grid.SetColumn(add, 2);
-        row.Children.Add(add);
-        Content = row;
+        var surface=new DeskPilot.Desktop.Views.DockSurface(); Content=surface;
+        _items=surface.FindControl<StackPanel>("DockItems")!;
+        surface.FindControl<Button>("DockAdd")!.Click+=async(_,_)=>await context.Run(()=>EditLauncher(context));
         Render();
     }
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _context.Service.Changed += Changed;
+        _context.Service.ChangedDetailed += Changed;
     }
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _context.Service.Changed -= Changed;
+        _context.Service.ChangedDetailed -= Changed;
         base.OnDetachedFromVisualTree(e);
     }
-    private void Changed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(Render);
+    private void Changed(object? sender, WorkbenchChangedEventArgs e) { if (e.Includes(WorkbenchArea.Dock)) Dispatcher.UIThread.Post(Render); }
     private void Render()
     {
         var launchers = _context.Service.State.Document.Launchers;
@@ -47,14 +45,16 @@ public sealed class DockWidget : UserControl
         _items.Children.Clear();
         foreach (var launcher in launchers)
         {
-            var label = Ui.Text(launcher.Name, "muted");
+            var label = Ui.Text(launcher.Name, "muted", 13);
             label.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
             label.MaxWidth = 80;
             label.MaxLines = 1;
             var button = Ui.Button("", () => _context.Run(() => _context.Catalog.OpenAsync(launcher.Target)), "ghost");
-            button.Content = Ui.Stack(new ShellImage(_context, launcher.IconPath ?? launcher.Target, launcher.IconPath is not null), label);
+            var icon = new ShellImage(_context, launcher.IconPath ?? launcher.Target, launcher.IconPath is not null) { Width = 28, Height = 28 };
+            button.Content = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Center, Children = { icon, label } };
+            Avalonia.Automation.AutomationProperties.SetName(button, launcher.Name);
             button.Margin = new Thickness(2);
-            button.Padding = new Thickness(10, 6);
+            button.Padding = new Thickness(8, 4);
             ToolTip.SetTip(button, launcher.Name + "\n" + launcher.Target);
             DragSupport.Enable(button, () => "deskpilot:launcher:" + launcher.Id);
             DragDrop.SetAllowDrop(button, true);
@@ -70,7 +70,8 @@ public sealed class DockWidget : UserControl
             _items.Children.Add(button);
         }
         if (launchers.Length == 0)
-            _items.Children.Add(Ui.Text("添加常用软件、文件、文件夹或网址。", "muted"));
+            _items.Children.Add(Ui.Text("添加常用软件、文件或网址。", "muted"));
+        SummaryChanged?.Invoke(this, EventArgs.Empty);
     }
     internal static async Task EditLauncher(UiContext context, Launcher? launcher = null)
     {

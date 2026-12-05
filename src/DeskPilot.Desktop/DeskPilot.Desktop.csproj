@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><OutputType>WinExe</OutputType><AssemblyName>DeskPilot</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest><Version>1.0.0</Version><AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault></PropertyGroup>
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework><OutputType>WinExe</OutputType><AssemblyName>DeskPilot</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>../DeskPilot.Assets/DeskPilot.ico</ApplicationIcon><AvaloniaIncludeApplicationIconAsWindowIcon>true</AvaloniaIncludeApplicationIconAsWindowIcon><AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault></PropertyGroup>
   <ItemGroup><PackageReference Include="Avalonia" /><PackageReference Include="Avalonia.Desktop" /><PackageReference Include="Avalonia.Themes.Fluent" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../DeskPilot.Application/DeskPilot.Application.csproj" /><ProjectReference Include="../DeskPilot.Infrastructure/DeskPilot.Infrastructure.csproj" /><ProjectReference Include="../DeskPilot.Windows/DeskPilot.Windows.csproj" /></ItemGroup>
 </Project>

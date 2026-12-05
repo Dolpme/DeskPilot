@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Views.FloatingWidgetSurface">
+  <Border x:Name="FloatingFrame" CornerRadius="{StaticResource PanelRadius}" Background="{DynamicResource CanvasBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1">
+    <Border x:Name="FloatingSurfaceClip" CornerRadius="{StaticResource PanelRadius}">
+      <Grid x:Name="WidgetLayout" RowDefinitions="46,Auto,*,Auto">
+        <Grid x:Name="WidgetHeader" ColumnDefinitions="*,Auto" Background="Transparent" Margin="12,0,6,0" ColumnSpacing="6">
+          <Grid ColumnDefinitions="20,*" ColumnSpacing="8" VerticalAlignment="Center">
+            <PathIcon x:Name="WidgetKindIcon" Data="{StaticResource FolderIcon}" Foreground="{DynamicResource AccentBrush}" Width="18" Height="18"/>
+            <TextBlock x:Name="WidgetTitle" Grid.Column="1" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"/>
+          </Grid>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
+            <Button x:Name="WidgetLockToggle" Classes="windowCommand" ToolTip.Tip="锁定位置和尺寸" AutomationProperties.Name="锁定位置和尺寸"><PathIcon x:Name="WidgetLockIcon" Data="{StaticResource LockIcon}" Width="14" Height="14"/></Button>
+            <Button x:Name="WidgetCollapse" Classes="windowCommand" ToolTip.Tip="折叠组件" AutomationProperties.Name="折叠组件"><PathIcon x:Name="WidgetCollapseIcon" Data="{StaticResource CollapseIcon}" Width="14" Height="14"/></Button>
+            <Button x:Name="WidgetMore" Classes="windowCommand" ToolTip.Tip="更多操作" AutomationProperties.Name="更多操作"><PathIcon Data="{StaticResource MoreIcon}" Width="14" Height="14"/></Button>
+            <Button x:Name="WidgetHideButton" Classes="windowCommand" ToolTip.Tip="隐藏组件" AutomationProperties.Name="隐藏组件"><PathIcon Data="{StaticResource CloseIcon}" Width="14" Height="14"/></Button>
+          </StackPanel>
+        </Grid>
+        <TextBlock x:Name="WidgetSummary" Grid.Row="1" Margin="12,0,14,8" Classes="muted" MaxLines="1" TextTrimming="CharacterEllipsis" IsVisible="False"/>
+        <Border x:Name="WidgetContent" Grid.Row="2" Padding="14,4,14,10"/>
+        <TextBlock x:Name="WidgetStatus" Grid.Row="3" Margin="14,0,22,8" Classes="muted" MaxLines="1" TextTrimming="CharacterEllipsis"/>
+        <PathIcon x:Name="WidgetResizeGrip" Grid.RowSpan="4" Data="{StaticResource ResizeIcon}" Foreground="{DynamicResource MutedBrush}" Width="14" Height="14" Margin="0,0,4,4" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="BottomRightCorner" ToolTip.Tip="拖动调整尺寸"/>
+      </Grid>
+    </Border>
+  </Border>
+</UserControl>

@@ -16,7 +16,7 @@ using DeskPilot.Infrastructure.Diagnostics;
 namespace DeskPilot.Desktop;
 
 /// <summary>Composition root and process lifetime; business operations remain in Application.</summary>
-internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lifetime, string directory, SingleInstanceGate instance)
+internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lifetime, string directory, SingleInstanceGate instance, bool isolated = false)
 {
     private readonly DispatcherTimer _pulse = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private WorkbenchService? _service;
@@ -32,19 +32,46 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
     {
         try
         {
+            Log("Starting with data directory: " + directory);
             var db = new SqliteDatabase(DatabasePath);
             await Task.Run(() => db.InitializeAsync());
             _service = new WorkbenchService(new SqliteWorkbenchRepository(db), new SystemClock());
             await _service.InitializeAsync();
-            _context = new UiContext(_service, new WindowsFileCatalog()) { DataDirectory = directory, Quit = () => _ = QuitAsync() };
+            _context = new UiContext(_service, new WindowsFileCatalog()) { DataDirectory = directory, IsolatedRun = isolated, Quit = () => _ = QuitAsync(), Trace = Log };
             _presenter = new WorkspacePresenter(_context);
             void Show() => Dispatcher.UIThread.Post(() => _presenter?.ShowWorkspace());
             _host = new WindowsHost(Show, () => Dispatcher.UIThread.Post(() => _ = _context.Run(() => _presenter.SwitchModeAsync(_service.State.ActiveProfile.Mode == WorkspaceMode.Unified ? WorkspaceMode.Floating : WorkspaceMode.Unified))),
-                () => Dispatcher.UIThread.Post(() => _ = QuitAsync()), () => Dispatcher.UIThread.Post(() => _presenter?.RecoverDisplays()));
+                () => Dispatcher.UIThread.Post(() => _ = QuitAsync()), () => Dispatcher.UIThread.Post(() => _presenter?.RecoverDisplays()),
+                () => Dispatcher.UIThread.Post(() => _ = _context.Run(_presenter.OpenDesktopManagerAsync)));
             _context.Platform = _host;
-            if (!_host.RegisterHotkey(_service.State.Document.Hotkey))
-                Log(_host.HotkeyError!);
-            _host.ExplorerRecovered += (_, _) => Log("Explorer taskbar recreated; tray and component placement restored.");
+            if (!isolated)
+            {
+                _context.SystemPreferences = new(_service, (hotkey, startup) =>
+                {
+                    if (!_host.RegisterHotkey(hotkey)) throw new InvalidOperationException(_host.HotkeyError);
+                    WindowsHost.SetStartup(startup, Environment.ProcessPath ?? throw new InvalidOperationException("Executable path unavailable."));
+                });
+                try
+                {
+                    await _context.SystemPreferences.SaveAsync(_service.State.Document.Hotkey,
+                        _service.State.Document.StartupEnabled, () => Task.CompletedTask);
+                }
+                catch (Exception ex)
+                {
+                    Log("Windows preferences could not be applied: " + ex);
+                    _context.Report("Windows 系统设置未能应用，请在设置中检查快捷键和开机启动。");
+                }
+            }
+            else Log("Isolated run: global hotkey and startup registration skipped.");
+            _host.ExplorerRecovered += (_, _) =>
+            {
+                Log("Explorer taskbar recreated; rebuilding embedded component containers.");
+                Dispatcher.UIThread.Post(() => _ = _context.Run(async () =>
+                {
+                    await _presenter.RecoverDesktopHostAsync();
+                    Log("Explorer recovery complete; embedded containers recreated and window layers reapplied.");
+                }));
+            };
             _host.LayerInvalidated += (_, _) => Dispatcher.UIThread.Post(() => _presenter?.MaintainDesktopLayer());
             lifetime.ShutdownRequested += (_, e) => { if (!_quitting) { e.Cancel = true; _ = QuitAsync(); } };
             lifetime.Exit += (_, _) => Dispose();
@@ -75,12 +102,12 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
             if (now - _lastReminder > TimeSpan.FromSeconds(5))
             {
                 _lastReminder = now;
-                var due = await _service.ClaimRemindersAsync();
-                if (due.Length > 0)
+                await _service.DeliverRemindersAsync(async (count, _) =>
                 {
-                    _host?.NotifyReminder(due.Length);
-                    Log($"Reminder notification requested for {due.Length} due item(s).");
-                }
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                        (_host ?? throw new InvalidOperationException("Windows notification host unavailable.")).NotifyReminder(count));
+                    Log($"Reminder notification requested for {count} due item(s).");
+                });
             }
             if (now - _lastRefresh > TimeSpan.FromSeconds(30))
             {
@@ -88,6 +115,7 @@ internal sealed class DesktopRuntime(IClassicDesktopStyleApplicationLifetime lif
                 await _context.Files.RefreshAsync();
                 var windows = _presenter?.Windows ?? [];
                 Log($"Health: windows={windows.Count}, file renders={windows.SelectMany(w => w.GetVisualDescendants()).OfType<FileWidget>().Sum(w => w.RenderCount)}.");
+                foreach (var window in windows) Log(WorkspaceDiagnostics.Describe(window));
             }
         }
         catch (Exception ex) { Log(ex.ToString()); _context.Report("后台操作未完成：" + ex.Message); }

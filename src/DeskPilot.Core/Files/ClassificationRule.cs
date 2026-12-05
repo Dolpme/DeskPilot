@@ -55,6 +55,7 @@ public sealed class ClassificationRule
     {
         get;
     }
+    public bool IsBuiltIn { get; }
 
     private ClassificationRule(
         Guid id,
@@ -62,7 +63,7 @@ public sealed class ClassificationRule
         int priority,
         bool isEnabled,
         Guid targetZoneId,
-        IReadOnlyList<ClassificationCondition> conditions)
+        IReadOnlyList<ClassificationCondition> conditions, bool isBuiltIn)
     {
         Id = id;
         Name = name;
@@ -70,6 +71,7 @@ public sealed class ClassificationRule
         IsEnabled = isEnabled;
         TargetZoneId = targetZoneId;
         Conditions = conditions;
+        IsBuiltIn = isBuiltIn;
     }
 
     public static ClassificationRule Create(
@@ -78,7 +80,7 @@ public sealed class ClassificationRule
         Guid targetZoneId,
         IEnumerable<ClassificationCondition> conditions,
         bool isEnabled = true,
-        Guid? id = null)
+        Guid? id = null, bool isBuiltIn = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(conditions);
@@ -103,7 +105,7 @@ public sealed class ClassificationRule
             throw new ArgumentException("A classification rule must contain at least one condition.", nameof(conditions));
         }
 
-        return new ClassificationRule(id ?? Guid.NewGuid(), name.Trim(), priority, isEnabled, targetZoneId, conditionArray);
+        return new ClassificationRule(id ?? Guid.NewGuid(), name.Trim(), priority, isEnabled, targetZoneId, conditionArray, isBuiltIn);
     }
 
     public static ClassificationRule Restore(
@@ -112,8 +114,8 @@ public sealed class ClassificationRule
         int priority,
         bool isEnabled,
         Guid targetZoneId,
-        IEnumerable<ClassificationCondition> conditions) =>
-        Create(name, priority, targetZoneId, conditions, isEnabled, id);
+        IEnumerable<ClassificationCondition> conditions, bool isBuiltIn = false) =>
+        Create(name, priority, targetZoneId, conditions, isEnabled, id, isBuiltIn);
 
     public bool Matches(FileEntry entry)
     {
@@ -186,7 +188,8 @@ public static class ClassificationEvaluator
             .ToDictionary(group => group.Key, group => group.First());
         var orderedRules = rules
             .Where(rule => rule.IsEnabled && validZoneIds.Contains(rule.TargetZoneId))
-            .OrderByDescending(rule => rule.Priority)
+            .OrderBy(rule => rule.IsBuiltIn)
+            .ThenByDescending(rule => rule.Priority)
             .ThenBy(rule => rule.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 

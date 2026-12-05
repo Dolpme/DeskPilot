@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="DeskPilot.Desktop.Views.NotesSurface" x:Name="SharedNotesSurface">
+<ScrollViewer x:Name="NoteContentScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+<Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" MinHeight="{ReflectionBinding Viewport.Height, ElementName=NoteContentScroll}">
+ <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6"><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><PathIcon Data="{StaticResource NoteIcon}" Width="18" Height="18" Foreground="{DynamicResource AccentBrush}"/><TextBlock Text="便签" Classes="heading widgetHeading"/></StackPanel><ComboBox x:Name="NoteSelector" Grid.Column="1" MinWidth="70" MaxWidth="230" HorizontalAlignment="Stretch"/><Button x:Name="NoteAdd" Grid.Column="2" Width="32" Padding="0" Classes="ghost" ToolTip.Tip="新增便签" AutomationProperties.Name="新增便签"><Button.Content><PathIcon Data="{StaticResource AddIcon}" Width="14" Height="14"/></Button.Content></Button></Grid>
+ <Expander x:Name="NoteOptions" Grid.Row="1" Header="便签选项" IsExpanded="False" HorizontalAlignment="Stretch" Classes="filegroup">
+  <StackPanel Spacing="6"><CheckBox x:Name="NoteShowHidden" Content="显示隐藏便签"/><WrapPanel x:Name="NoteActions"><ComboBox x:Name="NoteColor" Width="90" Margin="0,0,6,6"/><Button x:Name="NotePin" Content="独立置顶" Classes="ghost"/><Button x:Name="NoteHide" Content="隐藏" Classes="ghost"/><Button x:Name="NoteDelete" Content="删除" Classes="ghost"/></WrapPanel></StackPanel>
+ </Expander>
+ <Border x:Name="NotePaper" Grid.Row="2" CornerRadius="10" Padding="8"><Grid RowDefinitions="Auto,*" RowSpacing="8"><TextBox x:Name="NoteTitleInput" Classes="noteEditor" FontWeight="SemiBold" Watermark="便签标题"/><TextBox x:Name="NoteTextInput" Classes="noteEditor" Grid.Row="1" MinHeight="128" Watermark="记下想法，内容自动保存…" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"/></Grid></Border>
+ <StackPanel x:Name="NoteEmpty" Grid.Row="2" Spacing="10" Margin="0,12"><TextBlock Text="留住此刻的想法" Classes="heading"/><TextBlock Text="便签只保存在这台电脑，编辑后自动保存。" Classes="muted" TextWrapping="Wrap"/><Button x:Name="NoteCreate" Content="创建便签" Classes="primary" HorizontalAlignment="Left"/></StackPanel>
+ <TextBlock x:Name="NoteStatus" Grid.Row="3" Classes="muted" TextWrapping="Wrap"/>
+</Grid>
+</ScrollViewer>
+</UserControl>

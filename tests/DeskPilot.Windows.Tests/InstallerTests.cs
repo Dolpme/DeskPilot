@@ -29,6 +29,8 @@ public sealed class InstallerTests : IDisposable
         File.WriteAllText(installer, "installer");
         var target = Path.Combine(_dir, "app");
         engine.Install(payload, target, installer);
+        using(var receipt=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(target,"deskpilot-install.json"))))
+            Assert.Equal(typeof(Installation).Assembly.GetName().Version!.ToString(3),receipt.RootElement.GetProperty("Version").GetString());
         File.WriteAllText(Path.Combine(target, "personal.txt"), "keep");
         payload.Position = 0;
         engine.Install(payload, target, installer);
@@ -75,14 +77,16 @@ public sealed class InstallerTests : IDisposable
         using(var first = Payload("original")) engine.Install(first, target, installer);
         var receiptPath = Path.Combine(target, "deskpilot-install.json");
         var receipt = File.ReadAllBytes(receiptPath);
+        var integration = new FailingIntegration(false);
         using(var lockedReceipt = new FileStream(receiptPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         using(var next = Payload("upgrade"))
         {
-            var failure = Record.Exception(() => engine.Install(next, target, installer));
+            var failure = Record.Exception(() => engine.Install(next, target, installer, integration));
             Assert.True(failure is IOException or UnauthorizedAccessException, "Locked receipt must reject commit.");
         }
         Assert.Equal("original", File.ReadAllText(Path.Combine(target, "DeskPilot.exe")));
         Assert.Equal(receipt, File.ReadAllBytes(receiptPath));
+        Assert.True(integration.RolledBack);
         Assert.Empty(Directory.EnumerateDirectories(target, ".install-*"));
         Assert.Empty(Directory.EnumerateDirectories(target, ".rollback-*"));
     }
@@ -108,5 +112,51 @@ public sealed class InstallerTests : IDisposable
         }
         Assert.Equal(owned, Installation.RemoveShortcutIfOwned(link, target));
         Assert.Equal(!owned, File.Exists(link));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShellRegistrationFailure_RollsBackNewOrUpgradedFilesAndPreservesTheReceipt(bool upgrade)
+    {
+        Directory.CreateDirectory(_dir);
+        var installer = Path.Combine(_dir, "installer.bin");
+        File.WriteAllText(installer, "installer fixture");
+        static MemoryStream Payload(string text)
+        {
+            var stream = new MemoryStream();
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))
+            using (var writer = new StreamWriter(zip.CreateEntry("DeskPilot.exe").Open())) writer.Write(text);
+            stream.Position = 0;
+            return stream;
+        }
+        var target = Path.Combine(_dir, "app");
+        var engine = new Installation();
+        byte[]? receipt = null;
+        if (upgrade)
+        {
+            using var original = Payload("original");
+            engine.Install(original, target, installer);
+            receipt = File.ReadAllBytes(Path.Combine(target, "deskpilot-install.json"));
+        }
+        var integration = new FailingIntegration();
+        using var payload = Payload("new payload");
+        Assert.Throws<IOException>(() => engine.Install(payload, target, installer, integration));
+        Assert.True(integration.RolledBack);
+        if (upgrade)
+        {
+            Assert.Equal("original", File.ReadAllText(Path.Combine(target, "DeskPilot.exe")));
+            Assert.Equal(receipt, File.ReadAllBytes(Path.Combine(target, "deskpilot-install.json")));
+        }
+        else Assert.Empty(Directory.EnumerateFileSystemEntries(target));
+        Assert.Empty(Directory.EnumerateDirectories(target, ".install-*"));
+        Assert.Empty(Directory.EnumerateDirectories(target, ".rollback-*"));
+    }
+
+    private sealed class FailingIntegration(bool fail = true) : IInstallationIntegration
+    {
+        public bool RolledBack { get; private set; }
+        public void Apply(string directory) { if (fail) throw new IOException("shell registration failed"); }
+        public void Rollback() => RolledBack = true;
     }
 }

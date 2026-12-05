@@ -1,3 +1,4 @@
+using DeskPilot.Application.Services;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -10,23 +11,33 @@ public interface IFlushable
 {
     Task FlushAsync();
 }
-public sealed class NotesWidget : UserControl, IFlushable
+public sealed class NotesWidget : UserControl, IFlushable, ICollapsedSummarySource
 {
+    public string CollapsedSummary => _selected.HasValue
+        ? $"{_selector.Items.Count} 张便签 · " + (string.IsNullOrWhiteSpace(_title.Text) ? "未命名便签" : _title.Text)
+        : "尚未创建便签";
+    public event EventHandler? SummaryChanged;
     private readonly UiContext _context;
+    private readonly Guid _profileId;
     private readonly Guid? _fixedNote;
+    internal bool CanCreateNote => !_fixedNote.HasValue;
     private Guid? _selected;
     private bool _loading;
     private bool _dirty;
+    private Task _creation = Task.CompletedTask;
     private readonly SemaphoreSlim _flushGate = new(1, 1);
     private StickyNote? _loadedNote;
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
-    private readonly ComboBox _selector = new() { MinWidth = 110, MaxWidth = 230 };
-    private readonly TextBox _title = Ui.Named(Ui.Input("便签标题"), "NoteTitleInput");
-    private readonly TextBox _text = Ui.Named(Ui.Input("记下想法，内容自动保存…"), "NoteTextInput");
-    private readonly ComboBox _color = new() { ItemsSource = new[] { "沙色", "玫瑰", "苔绿", "雾蓝" }, SelectedIndex = 0, Width = 90 };
-    private readonly CheckBox _showHidden = new() { Content = "隐藏项", FontSize = 11 };
+    private readonly ComboBox _selector;
+    private readonly TextBox _title;
+    private readonly TextBox _text;
+    private readonly ComboBox _color;
+    private readonly CheckBox _showHidden;
     private readonly Border _paper;
-    private readonly TextBlock _status = Ui.Text("", "muted");
+    private readonly Control _actions;
+    private readonly Control _editingActions;
+    private readonly Control _empty;
+    private readonly TextBlock _status;
     private sealed record NoteChoice(Guid Id, string Title)
     {
         public override string ToString() => Title;
@@ -34,29 +45,31 @@ public sealed class NotesWidget : UserControl, IFlushable
     public NotesWidget(UiContext context, Guid? noteId = null)
     {
         _context = context;
+        _profileId = context.Service.State.ActiveProfile.Id;
         _fixedNote = noteId;
-        _selected = noteId;
-        _text.AcceptsReturn = true;
-        _text.TextWrapping = TextWrapping.Wrap;
-        _text.VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Top;
-        var head = Ui.Row(Ui.Text("便签", "heading"), _selector, Ui.Button("＋", () => context.Run(AddNote), "ghost"));
-        var actions = Ui.Row(_color, _showHidden, Ui.Button("独立置顶", () => context.Run(Pin), "ghost"), Ui.Button("隐藏", () => context.Run(Hide), "ghost"), Ui.Button("删除", () => context.Run(Delete), "ghost"));
-        var editor = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 8 };
-        editor.Children.Add(_title);
-        Grid.SetRow(_text, 1);
-        editor.Children.Add(_text);
-        _paper = new Border { Child = editor, CornerRadius = new CornerRadius(10), Padding = new Thickness(8) };
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), RowSpacing = 8 };
-        root.Children.Add(head);
-        Grid.SetRow(actions, 1);
-        root.Children.Add(actions);
-        Grid.SetRow(_paper, 2);
-        root.Children.Add(_paper);
-        Grid.SetRow(_status, 3);
-        root.Children.Add(_status);
-        Content = root;
-        _title.TextChanged += (_, _) => QueueSave();
-        _text.TextChanged += (_, _) => QueueSave();
+        _selected = noteId ?? context.Service.State.ActiveProfile.NoteView?.SelectedNoteId;
+        var surface=new DeskPilot.Desktop.Views.NotesSurface(); Content=surface;
+        _selector=surface.FindControl<ComboBox>("NoteSelector")!;
+        _title=surface.FindControl<TextBox>("NoteTitleInput")!; _text=surface.FindControl<TextBox>("NoteTextInput")!;
+        _color=surface.FindControl<ComboBox>("NoteColor")!; _color.ItemsSource=new[]{"沙色","玫瑰","苔绿","雾蓝"}; _color.SelectedIndex=0;
+        _showHidden=surface.FindControl<CheckBox>("NoteShowHidden")!;
+        _showHidden.IsChecked = !noteId.HasValue && context.Service.State.ActiveProfile.NoteView?.ShowHidden == true;
+        _paper=surface.FindControl<Border>("NotePaper")!; _actions=surface.FindControl<Expander>("NoteOptions")!;
+        _editingActions=surface.FindControl<WrapPanel>("NoteActions")!;
+        _showHidden.IsVisible = !_fixedNote.HasValue;
+        _empty=surface.FindControl<StackPanel>("NoteEmpty")!; _status=surface.FindControl<TextBlock>("NoteStatus")!;
+        ToolTip.SetTip(surface.FindControl<Button>("NoteAdd")!, "Ctrl+Shift+N 新建便签");
+        ToolTip.SetTip(surface.FindControl<Button>("NoteCreate")!, "Ctrl+Shift+N 新建便签");
+        surface.FindControl<Button>("NoteAdd")!.IsVisible = CanCreateNote;
+        surface.FindControl<Button>("NoteCreate")!.IsVisible = CanCreateNote;
+        surface.FindControl<Button>("NoteAdd")!.Click+=async(_,_)=>await context.Run(CreateNoteAsync);
+        surface.FindControl<Button>("NoteCreate")!.Click+=async(_,_)=>await context.Run(CreateNoteAsync);
+        surface.FindControl<Button>("NotePin")!.Click+=async(_,_)=>await context.Run(Pin);
+        surface.FindControl<Button>("NoteHide")!.Click+=async(_,_)=>await context.Run(Hide);
+        surface.FindControl<Button>("NoteDelete")!.Click+=async(_,_)=>await context.Run(Delete);
+        // TextChanged is deferred; observe the value while _loading still guards programmatic loads.
+        _title.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) QueueSave(); };
+        _text.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) QueueSave(); };
         _color.SelectionChanged += (_, _) => { UpdatePaper(); QueueSave(); };
         _selector.SelectionChanged += async (_, _) => { if (!_loading && _selector.SelectedItem is NoteChoice choice && choice.Id != _selected) await context.Run(async () => { await FlushAsync(); _selected = choice.Id; LoadNote(); }); };
         _showHidden.IsCheckedChanged += (_, _) => Refresh();
@@ -66,15 +79,15 @@ public sealed class NotesWidget : UserControl, IFlushable
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _context.Service.Changed += Changed;
+        _context.Service.ChangedDetailed += Changed;
     }
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _context.Service.Changed -= Changed;
+        _context.Service.ChangedDetailed -= Changed;
         _saveTimer.Stop();
         base.OnDetachedFromVisualTree(e);
     }
-    private void Changed(object? sender, EventArgs e) => Dispatcher.UIThread.Post(Refresh);
+    private void Changed(object? sender, WorkbenchChangedEventArgs e) { if (e.Includes(WorkbenchArea.Notes)) Dispatcher.UIThread.Post(Refresh); }
     private void Refresh()
     {
         if (_dirty)
@@ -86,7 +99,7 @@ public sealed class NotesWidget : UserControl, IFlushable
         var choices = notes.Select(n => new NoteChoice(n.Id, (n.IsHidden ? "◌ " : "") + (string.IsNullOrWhiteSpace(n.Title) ? "未命名" : n.Title))).ToArray();
         _selector.ItemsSource = choices;
         _selector.SelectedItem = choices.FirstOrDefault(n => n.Id == _selected);
-        _selector.IsVisible = !_fixedNote.HasValue;
+        _selector.IsVisible = !_fixedNote.HasValue && notes.Length > 0;
         _loading = false;
         LoadNote();
     }
@@ -94,6 +107,9 @@ public sealed class NotesWidget : UserControl, IFlushable
     {
         _loading = true;
         var note = _context.Service.State.Document.Notes.FirstOrDefault(n => n.Id == _selected);
+        _paper.IsVisible = _editingActions.IsVisible = note is not null;
+        _actions.IsVisible = note is not null || (!_fixedNote.HasValue && _context.Service.State.Document.Notes.Any(n => n.IsHidden));
+        _empty.IsVisible = note is null;
         _title.IsEnabled = _text.IsEnabled = _color.IsEnabled = note is not null;
         if (_title.Text != (note?.Title ?? ""))
             _title.Text = note?.Title ?? "";
@@ -106,6 +122,7 @@ public sealed class NotesWidget : UserControl, IFlushable
         UpdatePaper();
         _loading = false;
         _loadedNote = note;
+        SummaryChanged?.Invoke(this, EventArgs.Empty);
     }
     private void QueueSave()
     {
@@ -113,17 +130,28 @@ public sealed class NotesWidget : UserControl, IFlushable
             return;
         _dirty = true;
         _status.Text = "正在编辑…";
+        SummaryChanged?.Invoke(this, EventArgs.Empty);
         _saveTimer.Stop();
         _saveTimer.Start();
     }
     private void UpdatePaper() => _paper.Background = new SolidColorBrush(Color.Parse(new[] { "#227E5D34", "#228D4C57", "#225A7148", "#22567183" }[Math.Max(0, _color.SelectedIndex)]));
     public async Task FlushAsync()
     {
+        var creation = _creation;
+        if (!creation.IsCompleted) await creation;
+        await FlushEditsAsync();
+        if (!_fixedNote.HasValue)
+            await _context.Service.SaveNoteViewAsync(_profileId, new(_selected, _showHidden.IsChecked == true));
+    }
+    private async Task FlushEditsAsync()
+    {
         await _flushGate.WaitAsync();
         try
         {
             do
             {
+                if (_dirty && (_loadedNote is null || _loadedNote.Id != _selected))
+                    throw new InvalidOperationException("便签编辑身份发生变化，尚未保存的内容已保留，请重试。");
                 await FlushOnceAsync();
             } while (_dirty && _loadedNote is not null && _context.Service.State.Document.Notes.Any(n => n.Id == _selected));
         }
@@ -143,7 +171,7 @@ public sealed class NotesWidget : UserControl, IFlushable
         if (title == baseline.Title && text == baseline.Text && color == baseline.Color)
         {
             _dirty = false;
-            _status.Text = "已自动保存 · " + baseline.UpdatedAt.LocalDateTime.ToString("HH:mm:ss");
+            Refresh();
             return;
         }
         var original = _context.Service.State.Document.Notes.FirstOrDefault(n => n.Id == id);
@@ -158,6 +186,7 @@ public sealed class NotesWidget : UserControl, IFlushable
         if (updated == original)
         {
             _dirty = false;
+            Refresh();
             return;
         }
         _dirty = true;
@@ -177,13 +206,23 @@ public sealed class NotesWidget : UserControl, IFlushable
         else
             QueueSave();
     }
-    private async Task AddNote()
+    internal Task CreateNoteAsync()
     {
-        await FlushAsync();
+        if (!CanCreateNote) return Task.CompletedTask;
+        if (!_creation.IsCompleted) return _creation;
+        _creation = CreateNoteCoreAsync();
+        return _creation;
+    }
+    private async Task CreateNoteCoreAsync()
+    {
+        await FlushEditsAsync();
         var note = new StickyNote(Guid.NewGuid(), "新便签", "", "sand", DateTimeOffset.UtcNow);
         await _context.Service.SaveNoteAsync(note);
+        // Keep edits made to the original note while the new note was being persisted.
+        await FlushEditsAsync();
         _selected = note.Id;
         Refresh();
+        _text.BringIntoView();
         _text.Focus();
     }
     private async Task Hide()

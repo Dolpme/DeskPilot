@@ -1,6 +1,6 @@
 # DeskPilot
 
-Personal Windows Desktop Workspace. Visual file zones, local tasks, a calendar, sticky notes, and a shortcut dock share one SQLite store across Unified Workspace and Floating Desktop. Core workflows require no account or cloud service.
+Personal Windows Desktop Workspace — R2 / 1.2.0. Global visual file categories, local tasks, a calendar, sticky notes, and a shortcut dock share one SQLite store across Unified Workspace and Floating Desktop. Core workflows require no account or cloud service.
 
 [简体中文](README.zh-CN.md) · [User guide](docs/USER-GUIDE.md)
 
@@ -55,10 +55,16 @@ See [architecture](docs/ARCHITECTURE.md), [data model](docs/DATA-MODEL.md), [des
 
 ## Reliability and layout
 
-Pending note edits are persisted before an editor is hidden or replaced. Rule changes invalidate calculated memberships while preserving manual assignments. Unified file views respect each zone's component visibility. Select a zone and the custom sort option, then drag one tile before another to save its order. Window recovery uses display/Explorer events; desktop layering responds to native window events. Runtime diagnostics rotate at 1MiB with three retained histories. See [lifecycle ADR](docs/adr/ADR-0008-lifecycle-and-derived-state.md).
+File categories, rules and memberships are global across workspaces. Workspaces control visible categories, grouped/tab views, layout and appearance. First run creates ten categories and versioned default rules, scans only the user/public desktop and explicitly mapped directories, and opens Unified Workspace. Floating Desktop defaults to one aggregate FileWorkspace, with optional advanced category windows. Hiding an advanced window does not hide its aggregate category.
+
+Manual assignments take precedence over user rules, built-in rules and the uncategorized fallback. Supported Windows file IDs allow unique external renames to update references and tags when the old path is confirmed missing; ambiguous identities are preserved without guessing. Changes affect only application metadata.
+
+Pending note and file-view edits are drained before an editor is hidden or replaced, including edits arriving during a write. Geometry flushes wait for in-flight writes. Rule changes invalidate calculated memberships while preserving manual assignments. Custom ordering stores visual slots. Module notifications avoid rebuilding files for note/task/calendar updates. Runtime diagnostics rotate at 1MiB with three retained histories. See [R2 data ADR](docs/adr/ADR-0009-global-file-workspace.md) and [presentation ADR](docs/adr/ADR-0011-shared-presentation.md).
 
 ## Boundaries
 
-Desktop layering uses public Win32 z-order APIs; it does not embed widgets between wallpaper and desktop icons. Reminders require a running application and are subject to Windows policy. Recurrence retains its anchor UTC offset; daylight-saving wall-clock transitions remain a limitation. Physical multi-monitor and mixed-DPI behavior requires hardware verification beyond geometry tests. Installer binaries are unsigned. Self-uninstall may leave a temporary bootstrap copy.
+Floating layers support normal, topmost, ordinary bottom z-order, and an opt-in Explorer desktop-host attachment. Attachment uses SetParent/WS_CHILD and checks host availability and DPI context; unavailable or rejected attachment falls back to a normal floating window with a reason. HWND_BOTTOM is not embedding. Native parent/child tests do not establish compatibility with every Explorer version, virtual desktop, or monitor setup. See [layer ADR and verification limits](docs/adr/ADR-0010-desktop-layers.md).
+
+Reminders require a running application and are subject to Windows policy. Recurrence retains its anchor UTC offset; daylight-saving wall-clock transitions remain a limitation. Physical multi-monitor and mixed-DPI behavior requires hardware verification beyond geometry tests. Installer binaries are unsigned. Self-uninstall may leave a temporary bootstrap copy. Release evidence and outstanding checks are recorded under artifacts/R2 when available; screenshots are not generated from mockups.
 
 No license for DeskPilot's own source has been selected; this repository does not grant an open-source license. Publishing generates third-party notices from restored dependencies.
